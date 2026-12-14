@@ -14,6 +14,8 @@ urlpatterns = [
     path("events/new/", views.event_create, name="event_create"),
     path("events/<int:pk>/edit/", views.event_update, name="event_update"),
     path("events/<int:pk>/delete/", views.event_delete, name="event_delete"),
+    path("chat/send/", views.chat_send, name="chat_send"),
+    path("chat/clear/", views.chat_clear, name="chat_clear"),
     path(
         "login/",
         auth_views.LoginView.as_view(

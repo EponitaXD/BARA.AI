@@ -1,16 +1,23 @@
+import json
 from collections import defaultdict
 from datetime import date, timedelta
 
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from . import chat as chat_service
+from .chat import ChatError
 from .forms import EventForm, SignUpForm
 from .models import Event
+
+CHAT_SESSION_KEY = "chat_history"
+CHAT_HISTORY_LIMIT = 20
+CHAT_MAX_MESSAGE_LENGTH = 2000
 
 
 def _week_start(day):
@@ -68,6 +75,8 @@ def _render_week(
         "form": form,
         "show_modal": show_modal,
         "editing_event": editing_event,
+        "chat_history": request.session.get(CHAT_SESSION_KEY, []),
+        "chat_max_length": CHAT_MAX_MESSAGE_LENGTH,
     }
     return render(request, "agenda/week.html", context)
 
@@ -124,6 +133,54 @@ def event_delete(request, pk):
     day = event.date
     event.delete()
     return redirect(_week_url(day))
+
+
+@login_required
+@require_POST
+def chat_send(request):
+    try:
+        message = json.loads(request.body).get("message")
+    except (ValueError, AttributeError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    if not isinstance(message, str):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    message = message.strip()
+    if not message:
+        return JsonResponse({"error": "Please type a message."}, status=400)
+    if len(message) > CHAT_MAX_MESSAGE_LENGTH:
+        return JsonResponse(
+            {
+                "error": (
+                    f"Messages can be at most {CHAT_MAX_MESSAGE_LENGTH} "
+                    "characters long."
+                )
+            },
+            status=400,
+        )
+
+    history = request.session.get(CHAT_SESSION_KEY, [])
+    candidate = (history + [{"role": "user", "content": message}])[
+        -CHAT_HISTORY_LIMIT:
+    ]
+
+    try:
+        reply = chat_service.get_reply(candidate)
+    except ChatError as exc:
+        return JsonResponse({"error": str(exc)}, status=502)
+
+    request.session[CHAT_SESSION_KEY] = (
+        candidate + [{"role": "assistant", "content": reply}]
+    )[-CHAT_HISTORY_LIMIT:]
+    return JsonResponse({"reply": reply})
+
+
+@login_required
+@require_POST
+def chat_clear(request):
+    request.session.pop(CHAT_SESSION_KEY, None)
+    return JsonResponse({"ok": True})
 
 
 def signup(request):

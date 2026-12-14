@@ -1,0 +1,40 @@
+<aside
+  class="bara-card bara-chat"
+  id="chatPanel"
+  aria-label="Chat with Ms. B"
+  data-send-url="{% url 'chat_send' %}"
+  data-clear-url="{% url 'chat_clear' %}"
+  data-csrf="{{ csrf_token }}"
+>
+  <div class="bara-chat-header d-flex align-items-center justify-content-between p-3">
+    <div>
+      <div class="fw-semibold">Ms. B</div>
+      <small class="text-muted">Your BARA.AI assistant</small>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <button type="button" class="btn btn-outline-primary btn-sm" id="chatClear">Clear</button>
+      <button type="button" class="btn-close" id="chatClose" aria-label="Hide chat"></button>
+    </div>
+  </div>
+
+  <div
+    class="bara-chat-messages"
+    id="chatMessages"
+    aria-live="polite"
+    data-greeting="Hi, I'm Ms. B! How can I help you today?"
+  >
+    {% for message in chat_history %}<div class="bara-msg bara-msg-{{ message.role }}">{{ message.content }}</div>{% empty %}<div class="bara-msg bara-msg-assistant">Hi, I'm Ms. B! How can I help you today?</div>{% endfor %}
+  </div>
+
+  <form class="bara-chat-form d-flex align-items-end gap-2 p-3" id="chatForm" novalidate>
+    <textarea
+      class="form-control"
+      id="chatInput"
+      rows="1"
+      maxlength="{{ chat_max_length }}"
+      placeholder="Message Ms. B…"
+      aria-label="Message Ms. B"
+    ></textarea>
+    <button type="submit" class="btn btn-primary" id="chatSend">Send</button>
+  </form>
+</aside>

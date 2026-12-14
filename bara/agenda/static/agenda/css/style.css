@@ -174,6 +174,99 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Agenda layout with chat panel */
+.bara-agenda-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+@media (min-width: 992px) {
+  .bara-agenda-layout.chat-open {
+    grid-template-columns: minmax(300px, 1fr) minmax(0, 2.2fr);
+    align-items: start;
+  }
+}
+
+/* Fewer day columns while the chat takes space */
+.bara-agenda-layout.chat-open .bara-week {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+/* Chat panel */
+.bara-chat {
+  display: flex;
+  flex-direction: column;
+  height: 60vh;
+  min-height: 360px;
+  overflow: hidden;
+}
+
+.bara-agenda-layout:not(.chat-open) .bara-chat {
+  display: none;
+}
+
+@media (min-width: 992px) {
+  .bara-chat {
+    position: sticky;
+    top: 1rem;
+    height: calc(100vh - 8rem);
+    max-height: 720px;
+  }
+}
+
+.bara-chat-header {
+  border-bottom: 1px solid var(--bara-border);
+  background: var(--bara-accent-soft);
+}
+
+.bara-chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.bara-msg {
+  max-width: 85%;
+  padding: 0.55rem 0.8rem;
+  border-radius: 1rem;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bara-msg-user {
+  align-self: flex-end;
+  background: var(--bara-accent-soft);
+  border: 1px solid #dfe4ff;
+  border-bottom-right-radius: 0.25rem;
+}
+
+.bara-msg-assistant {
+  align-self: flex-start;
+  background: var(--bara-surface);
+  border: 1px solid var(--bara-border);
+  border-bottom-left-radius: 0.25rem;
+}
+
+.bara-msg-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.bara-chat-form {
+  border-top: 1px solid var(--bara-border);
+}
+
+.bara-chat-form textarea {
+  resize: none;
+  max-height: 8rem;
+}
+
 /* Footer */
 .bara-footer {
   color: var(--bara-muted);

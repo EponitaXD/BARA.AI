@@ -1,9 +1,14 @@
+import json
 from datetime import date, time
+from unittest import mock
 
+import requests
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from . import chat, views
+from .chat import ChatError
 from .models import Event
 
 
@@ -331,3 +336,207 @@ class EventEditDeleteTests(TestCase):
             response, f"{reverse('login')}?next={self.delete_url()}"
         )
         self.assertTrue(Event.objects.filter(pk=self.event.pk).exists())
+
+
+class ChatViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "kate", "kate@example.com", "S0me-str0ng-pass!"
+        )
+        self.client.force_login(self.user)
+        self.send_url = reverse("chat_send")
+        self.clear_url = reverse("chat_clear")
+
+    def send(self, message):
+        return self.client.post(
+            self.send_url,
+            data=json.dumps({"message": message}),
+            content_type="application/json",
+        )
+
+    def history(self):
+        return self.client.session.get(views.CHAT_SESSION_KEY, [])
+
+    def test_endpoints_require_login(self):
+        self.client.logout()
+        response = self.send("hi")
+        self.assertRedirects(
+            response, f"{reverse('login')}?next={self.send_url}"
+        )
+        response = self.client.post(self.clear_url)
+        self.assertRedirects(
+            response, f"{reverse('login')}?next={self.clear_url}"
+        )
+
+    def test_endpoints_reject_get(self):
+        self.assertEqual(self.client.get(self.send_url).status_code, 405)
+        self.assertEqual(self.client.get(self.clear_url).status_code, 405)
+
+    @mock.patch("agenda.chat.get_reply", return_value="Hello there!")
+    def test_send_returns_reply_and_stores_history(self, get_reply):
+        response = self.send("Hi Ms. B")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"reply": "Hello there!"})
+        self.assertEqual(
+            self.history(),
+            [
+                {"role": "user", "content": "Hi Ms. B"},
+                {"role": "assistant", "content": "Hello there!"},
+            ],
+        )
+
+    @mock.patch("agenda.chat.get_reply", return_value="ok")
+    def test_empty_message_is_rejected(self, get_reply):
+        self.assertEqual(self.send("").status_code, 400)
+        self.assertEqual(self.send("   ").status_code, 400)
+        get_reply.assert_not_called()
+        self.assertEqual(self.history(), [])
+
+    @mock.patch("agenda.chat.get_reply", return_value="ok")
+    def test_too_long_message_is_rejected(self, get_reply):
+        response = self.send("x" * (views.CHAT_MAX_MESSAGE_LENGTH + 1))
+        self.assertEqual(response.status_code, 400)
+        get_reply.assert_not_called()
+
+    @mock.patch("agenda.chat.get_reply", return_value="ok")
+    def test_invalid_payloads_are_rejected(self, get_reply):
+        response = self.client.post(
+            self.send_url, data="not json", content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post(
+            self.send_url,
+            data=json.dumps({"message": 123}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post(
+            self.send_url,
+            data=json.dumps(["list"]),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        get_reply.assert_not_called()
+
+    @mock.patch("agenda.chat.get_reply", return_value="Reply")
+    def test_history_is_passed_to_the_model(self, get_reply):
+        self.send("first")
+        self.send("second")
+        sent = get_reply.call_args[0][0]
+        self.assertEqual(
+            sent,
+            [
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "Reply"},
+                {"role": "user", "content": "second"},
+            ],
+        )
+
+    @mock.patch("agenda.chat.get_reply", return_value="Reply")
+    def test_history_is_capped(self, get_reply):
+        session = self.client.session
+        session[views.CHAT_SESSION_KEY] = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": str(i)}
+            for i in range(30)
+        ]
+        session.save()
+
+        self.send("latest")
+        sent = get_reply.call_args[0][0]
+        self.assertEqual(len(sent), views.CHAT_HISTORY_LIMIT)
+        self.assertEqual(sent[-1], {"role": "user", "content": "latest"})
+        self.assertEqual(len(self.history()), views.CHAT_HISTORY_LIMIT)
+
+    @mock.patch("agenda.chat.get_reply", side_effect=ChatError("Boom"))
+    def test_failure_returns_error_and_does_not_store_message(self, get_reply):
+        response = self.send("Hello")
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"error": "Boom"})
+        self.assertEqual(self.history(), [])
+
+    @mock.patch("agenda.chat.get_reply", return_value="Reply")
+    def test_clear_empties_history(self, get_reply):
+        self.send("Hello")
+        self.assertTrue(self.history())
+        response = self.client.post(self.clear_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.history(), [])
+
+    def test_agenda_renders_stored_history(self):
+        session = self.client.session
+        session[views.CHAT_SESSION_KEY] = [
+            {"role": "user", "content": "Remember this question"},
+            {"role": "assistant", "content": "Remember this answer"},
+        ]
+        session.save()
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, "Remember this question")
+        self.assertContains(response, "Remember this answer")
+
+    def test_agenda_shows_greeting_without_history(self):
+        response = self.client.get(reverse("index"))
+        self.assertContains(response, "I&#x27;m Ms. B", count=0)
+        self.assertContains(response, "Ms. B")
+
+
+@override_settings(
+    OPENAI_API_KEY="test-key",
+    OPENAI_MODEL="test-model",
+    OPENAI_BASE_URL="https://example.test/v1/",
+    CHAT_TIMEOUT_SECONDS=5,
+)
+class ChatServiceTests(TestCase):
+    history = [{"role": "user", "content": "Hi"}]
+
+    def fake_response(self, payload):
+        response = mock.Mock()
+        response.json.return_value = payload
+        return response
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_missing_key_raises_chat_error(self):
+        with self.assertRaises(ChatError):
+            chat.get_reply(self.history)
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_successful_reply_is_parsed(self, post):
+        post.return_value = self.fake_response(
+            {"choices": [{"message": {"content": "  Hello!  "}}]}
+        )
+        self.assertEqual(chat.get_reply(self.history), "Hello!")
+
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], "https://example.test/v1/chat/completions")
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-key")
+        self.assertEqual(kwargs["timeout"], 5)
+        self.assertEqual(kwargs["json"]["model"], "test-model")
+        messages = kwargs["json"]["messages"]
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertEqual(messages[1:], self.history)
+
+    @mock.patch("agenda.chat.requests.post", side_effect=requests.Timeout)
+    def test_timeout_raises_chat_error(self, post):
+        with self.assertRaises(ChatError):
+            chat.get_reply(self.history)
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_http_error_raises_chat_error(self, post):
+        response = mock.Mock()
+        response.raise_for_status.side_effect = requests.HTTPError("401")
+        post.return_value = response
+        with self.assertRaises(ChatError):
+            chat.get_reply(self.history)
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_malformed_response_raises_chat_error(self, post):
+        post.return_value = self.fake_response({"unexpected": True})
+        with self.assertRaises(ChatError):
+            chat.get_reply(self.history)
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_empty_reply_raises_chat_error(self, post):
+        post.return_value = self.fake_response(
+            {"choices": [{"message": {"content": "   "}}]}
+        )
+        with self.assertRaises(ChatError):
+            chat.get_reply(self.history)

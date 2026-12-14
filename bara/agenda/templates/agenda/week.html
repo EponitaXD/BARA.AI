@@ -1,4 +1,5 @@
 {% extends "agenda/base.html" %}
+{% load static %}
 
 {% block title %}Agenda · BARA.AI{% endblock %}
 
@@ -17,6 +18,15 @@
     </div>
     <button
       type="button"
+      class="btn btn-outline-primary"
+      id="chatToggle"
+      aria-controls="chatPanel"
+      aria-expanded="false"
+    >
+      Chat with Ms. B
+    </button>
+    <button
+      type="button"
       class="btn btn-primary"
       data-bs-toggle="modal"
       data-bs-target="#eventModal"
@@ -27,6 +37,8 @@
   </div>
 </div>
 
+<div class="bara-agenda-layout" id="agendaLayout">
+{% include "agenda/_chat.html" %}
 <div class="bara-week">
   {% for day in days %}
     <section class="bara-card bara-day p-3{% if day.is_today %} bara-day-today{% endif %}">
@@ -119,6 +131,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{% static 'agenda/js/chat.js' %}"></script>
 <script>
   (function () {
     var modalEl = document.getElementById("eventModal");
