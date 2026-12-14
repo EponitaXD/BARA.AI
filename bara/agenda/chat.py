@@ -5,11 +5,16 @@ be pointed at a local open-source model (any OpenAI-compatible server) by
 changing settings only.
 """
 import logging
+import re
 
 import requests
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+# Qwen3 models may emit their reasoning inside <think>...</think>.
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+_THINK_UNCLOSED = re.compile(r"<think>.*\Z", re.DOTALL)
 
 SYSTEM_PROMPT = (
     "You are Ms. B, the friendly assistant of BARA.AI, a weekly agenda "
@@ -24,22 +29,36 @@ class ChatError(Exception):
     """
 
 
+def _strip_thinking(text):
+    """Remove any reasoning section the model may have included."""
+    text = _THINK_BLOCK.sub("", text)
+    if "</think>" in text:
+        # The opening tag may have been part of the prompt template.
+        text = text.rsplit("</think>", 1)[1]
+    text = _THINK_UNCLOSED.sub("", text)
+    return text.strip()
+
+
 def get_reply(history):
     """Return the assistant's reply for a list of {"role", "content"} dicts."""
-    api_key = settings.OPENAI_API_KEY
-    if not api_key:
-        raise ChatError("Ms. B is not configured yet. Please try again later.")
+    # A local server needs no key; only send one if it is configured.
+    headers = {}
+    if settings.OPENAI_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.OPENAI_API_KEY}"
 
     url = f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions"
     payload = {
         "model": settings.OPENAI_MODEL,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history],
+        "max_tokens": settings.CHAT_MAX_TOKENS,
+        # Ask Qwen3 servers to skip the reasoning phase for faster replies.
+        "chat_template_kwargs": {"enable_thinking": False},
     }
 
     try:
         response = requests.post(
             url,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=headers,
             json=payload,
             timeout=settings.CHAT_TIMEOUT_SECONDS,
         )
@@ -69,6 +88,12 @@ def get_reply(history):
                 "Please check the configuration."
             )
         raise ChatError("Ms. B could not be reached. Please try again.")
+    except requests.ConnectionError as exc:
+        logger.error("Could not connect to the chat server at %s: %r", url, exc)
+        raise ChatError(
+            "Ms. B's local model is not running. Please start the model "
+            "server and try again."
+        )
     except requests.RequestException as exc:
         logger.error("Chat API request to %s failed: %r", url, exc)
         raise ChatError("Ms. B could not be reached. Please try again.")
@@ -76,6 +101,8 @@ def get_reply(history):
         logger.error("Chat API returned an unexpected payload from %s", url)
         raise ChatError("Ms. B sent an unexpected response. Please try again.")
 
-    if not isinstance(reply, str) or not reply.strip():
+    if isinstance(reply, str):
+        reply = _strip_thinking(reply)
+    if not isinstance(reply, str) or not reply:
         raise ChatError("Ms. B sent an empty response. Please try again.")
-    return reply.strip()
+    return reply

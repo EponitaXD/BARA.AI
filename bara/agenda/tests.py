@@ -494,9 +494,44 @@ class ChatServiceTests(TestCase):
         return response
 
     @override_settings(OPENAI_API_KEY="")
-    def test_missing_key_raises_chat_error(self):
+    @mock.patch("agenda.chat.requests.post")
+    def test_no_authorization_header_without_key(self, post):
+        post.return_value = self.fake_response(
+            {"choices": [{"message": {"content": "Hello!"}}]}
+        )
+        self.assertEqual(chat.get_reply(self.history), "Hello!")
+        self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_thinking_section_is_stripped(self, post):
+        post.return_value = self.fake_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "<think>\nhmm\n</think>\n\nHi there!"
+                        }
+                    }
+                ]
+            }
+        )
+        self.assertEqual(chat.get_reply(self.history), "Hi there!")
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_unclosed_thinking_gives_empty_error(self, post):
+        post.return_value = self.fake_response(
+            {"choices": [{"message": {"content": "<think>still thinking"}}]}
+        )
         with self.assertRaises(ChatError):
             chat.get_reply(self.history)
+
+    @mock.patch(
+        "agenda.chat.requests.post", side_effect=requests.ConnectionError
+    )
+    def test_connection_error_mentions_local_model(self, post):
+        with self.assertRaises(ChatError) as ctx:
+            chat.get_reply(self.history)
+        self.assertIn("not running", str(ctx.exception))
 
     @mock.patch("agenda.chat.requests.post")
     def test_successful_reply_is_parsed(self, post):

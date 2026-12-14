@@ -143,9 +143,11 @@ MAILERS = {
 
 
 # Chat assistant (Ms. B)
-# Any OpenAI-compatible endpoint works (e.g. a local Ollama/vLLM server).
+# Runs against a local OpenAI-compatible server (transformers serve, vLLM,
+# llama.cpp, Ollama...) serving Qwen/Qwen3.5-0.8B. The API key is optional.
 
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
-OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
-OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1')
-CHAT_TIMEOUT_SECONDS = 30
+OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'Qwen/Qwen3.5-0.8B')
+OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'http://localhost:8001/v1')
+CHAT_TIMEOUT_SECONDS = int(os.environ.get('CHAT_TIMEOUT_SECONDS', '120'))
+CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '512'))
