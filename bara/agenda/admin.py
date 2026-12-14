@@ -5,6 +5,6 @@ from .models import Event
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
-    list_display = ("date", "start_time", "end_time", "user", "description")
+    list_display = ("title", "date", "start_time", "end_time", "user")
     list_filter = ("date",)
-    search_fields = ("description", "user__username")
+    search_fields = ("title", "description", "user__username")

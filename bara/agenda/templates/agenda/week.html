@@ -47,6 +47,23 @@
 
       {% for event in day.events %}
         <article class="bara-event">
+          <div class="d-flex justify-content-between align-items-start gap-2">
+            <div class="bara-event-title">{{ event.title }}</div>
+            <button
+              type="button"
+              class="btn btn-link btn-sm p-0 bara-event-edit"
+              data-bs-toggle="modal"
+              data-bs-target="#eventModal"
+              data-update-url="{% url 'event_update' event.pk %}"
+              data-delete-url="{% url 'event_delete' event.pk %}"
+              data-event-title="{{ event.title }}"
+              data-event-date="{{ event.date|date:'Y-m-d' }}"
+              data-event-start-time="{{ event.start_time|time:'H:i' }}"
+              data-event-end-time="{{ event.end_time|time:'H:i' }}"
+              data-event-description="{{ event.description }}"
+              aria-label="Edit {{ event.title }}"
+            >Edit</button>
+          </div>
           <div class="bara-event-time">
             {{ event.start_time|time:"H:i" }} – {{ event.end_time|time:"H:i" }}
           </div>
@@ -62,19 +79,39 @@
 <div class="modal fade" id="eventModal" tabindex="-1" aria-labelledby="eventModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content bara-card">
-      <form method="post" action="{% url 'event_create' %}" novalidate>
+      <form
+        method="post"
+        id="eventForm"
+        action="{% if editing_event %}{% url 'event_update' editing_event.pk %}{% else %}{% url 'event_create' %}{% endif %}"
+        data-create-url="{% url 'event_create' %}"
+        novalidate
+      >
         {% csrf_token %}
         <div class="modal-header border-0 pb-0">
-          <h2 class="modal-title h5" id="eventModalLabel">Add event</h2>
+          <h2 class="modal-title h5" id="eventModalLabel">{% if editing_event %}Edit event{% else %}Add event{% endif %}</h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
           {% include "agenda/_form_fields.html" %}
         </div>
         <div class="modal-footer border-0 pt-0">
+          <button
+            type="submit"
+            form="deleteEventForm"
+            id="deleteEventButton"
+            class="btn btn-outline-danger me-auto{% if not editing_event %} d-none{% endif %}"
+          >Delete</button>
           <button type="button" class="btn btn-outline-primary" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="btn btn-primary">Save event</button>
         </div>
+      </form>
+      <form
+        method="post"
+        id="deleteEventForm"
+        action="{% if editing_event %}{% url 'event_delete' editing_event.pk %}{% endif %}"
+        onsubmit="return confirm('Delete this event? This cannot be undone.');"
+      >
+        {% csrf_token %}
       </form>
     </div>
   </div>
@@ -85,13 +122,43 @@
 <script>
   (function () {
     var modalEl = document.getElementById("eventModal");
-    var dateInput = document.getElementById("{{ form.date.id_for_label }}");
+    var form = document.getElementById("eventForm");
+    var deleteForm = document.getElementById("deleteEventForm");
+    var deleteButton = document.getElementById("deleteEventButton");
+    var heading = document.getElementById("eventModalLabel");
+    var createUrl = form.dataset.createUrl;
+    var fields = {
+      title: document.getElementById("{{ form.title.id_for_label }}"),
+      date: document.getElementById("{{ form.date.id_for_label }}"),
+      startTime: document.getElementById("{{ form.start_time.id_for_label }}"),
+      endTime: document.getElementById("{{ form.end_time.id_for_label }}"),
+      description: document.getElementById("{{ form.description.id_for_label }}")
+    };
 
     modalEl.addEventListener("show.bs.modal", function (event) {
       var trigger = event.relatedTarget;
-      if (trigger && trigger.dataset.eventDate && dateInput) {
-        dateInput.value = trigger.dataset.eventDate;
+      // Opened programmatically (invalid form re-render): keep server state.
+      if (!trigger) {
+        return;
       }
+
+      modalEl.querySelectorAll(".alert-danger, .text-danger").forEach(function (el) {
+        el.remove();
+      });
+
+      var data = trigger.dataset;
+      var editing = Boolean(data.updateUrl);
+
+      form.action = editing ? data.updateUrl : createUrl;
+      deleteForm.action = editing ? data.deleteUrl : "";
+      heading.textContent = editing ? "Edit event" : "Add event";
+      deleteButton.classList.toggle("d-none", !editing);
+
+      fields.title.value = data.eventTitle || "";
+      fields.date.value = data.eventDate || "";
+      fields.startTime.value = data.eventStartTime || "";
+      fields.endTime.value = data.eventEndTime || "";
+      fields.description.value = data.eventDescription || "";
     });
 
     {% if show_modal %}

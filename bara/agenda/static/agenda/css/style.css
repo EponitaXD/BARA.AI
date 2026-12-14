@@ -160,6 +160,16 @@ body {
   color: var(--bara-accent-dark);
 }
 
+.bara-event-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bara-event-edit {
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
 .bara-event-description {
   overflow-wrap: anywhere;
 }

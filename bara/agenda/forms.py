@@ -38,8 +38,9 @@ class SignUpForm(BootstrapFormMixin, UserCreationForm):
 class EventForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Event
-        fields = ("date", "start_time", "end_time", "description")
+        fields = ("title", "date", "start_time", "end_time", "description")
         widgets = {
+            "title": forms.TextInput(attrs={"placeholder": "Event title"}),
             "date": forms.DateInput(
                 attrs={"type": "date"}, format="%Y-%m-%d"
             ),

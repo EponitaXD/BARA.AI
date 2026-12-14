@@ -12,6 +12,8 @@ urlpatterns = [
         name="agenda_week",
     ),
     path("events/new/", views.event_create, name="event_create"),
+    path("events/<int:pk>/edit/", views.event_update, name="event_update"),
+    path("events/<int:pk>/delete/", views.event_delete, name="event_delete"),
     path(
         "login/",
         auth_views.LoginView.as_view(

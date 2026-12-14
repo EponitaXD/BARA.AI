@@ -8,6 +8,7 @@ class Event(models.Model):
         on_delete=models.CASCADE,
         related_name="events",
     )
+    title = models.CharField(max_length=120)
     date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()
@@ -18,4 +19,7 @@ class Event(models.Model):
         indexes = [models.Index(fields=["user", "date"])]
 
     def __str__(self):
-        return f"{self.date} {self.start_time:%H:%M}-{self.end_time:%H:%M}"
+        return (
+            f"{self.title} ({self.date} "
+            f"{self.start_time:%H:%M}-{self.end_time:%H:%M})"
+        )

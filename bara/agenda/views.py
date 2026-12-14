@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -22,7 +22,9 @@ def _week_url(day):
     return reverse("agenda_week", args=[day.year, day.month, day.day])
 
 
-def _render_week(request, anchor, form=None, show_modal=False):
+def _render_week(
+    request, anchor, form=None, show_modal=False, editing_event=None
+):
     today = timezone.localdate()
     try:
         week_start = _week_start(anchor)
@@ -65,6 +67,7 @@ def _render_week(request, anchor, form=None, show_modal=False):
         "default_date": default_date,
         "form": form,
         "show_modal": show_modal,
+        "editing_event": editing_event,
     }
     return render(request, "agenda/week.html", context)
 
@@ -93,6 +96,34 @@ def event_create(request):
 
     anchor = form.cleaned_data.get("date") or timezone.localdate()
     return _render_week(request, anchor, form=form, show_modal=True)
+
+
+@login_required
+@require_POST
+def event_update(request, pk):
+    event = get_object_or_404(Event, pk=pk, user=request.user)
+    form = EventForm(request.POST, instance=event)
+    if form.is_valid():
+        event = form.save()
+        return redirect(_week_url(event.date))
+
+    anchor = form.cleaned_data.get("date") or event.date
+    return _render_week(
+        request,
+        anchor,
+        form=form,
+        show_modal=True,
+        editing_event=event,
+    )
+
+
+@login_required
+@require_POST
+def event_delete(request, pk):
+    event = get_object_or_404(Event, pk=pk, user=request.user)
+    day = event.date
+    event.delete()
+    return redirect(_week_url(day))
 
 
 def signup(request):
