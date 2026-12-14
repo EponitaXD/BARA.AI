@@ -29,7 +29,7 @@ class ChatError(Exception):
     """
 
 
-def _strip_thinking(text):
+def strip_thinking(text):
     """Remove any reasoning section the model may have included."""
     text = _THINK_BLOCK.sub("", text)
     if "</think>" in text:
@@ -39,8 +39,12 @@ def _strip_thinking(text):
     return text.strip()
 
 
-def get_reply(history):
-    """Return the assistant's reply for a list of {"role", "content"} dicts."""
+def complete(messages, tools=None):
+    """Send `messages` to the model and return the assistant message dict.
+
+    The message may contain `content` and/or `tool_calls`. Raises ChatError
+    (with a user-safe message) if the model could not be queried.
+    """
     # A local server needs no key; only send one if it is configured.
     headers = {}
     if settings.OPENAI_API_KEY:
@@ -49,11 +53,13 @@ def get_reply(history):
     url = f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions"
     payload = {
         "model": settings.OPENAI_MODEL,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history],
+        "messages": messages,
         "max_tokens": settings.CHAT_MAX_TOKENS,
         # Disable Qwen3's reasoning phase for fast, direct replies.
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if tools:
+        payload["tools"] = tools
 
     try:
         response = requests.post(
@@ -63,7 +69,9 @@ def get_reply(history):
             timeout=settings.CHAT_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
-        reply = response.json()["choices"][0]["message"]["content"]
+        message = response.json()["choices"][0]["message"]
+        if not isinstance(message, dict):
+            raise TypeError("message is not an object")
     except requests.Timeout:
         logger.warning("Chat API request timed out after %ss", url)
         raise ChatError("Ms. B took too long to answer. Please try again.")
@@ -101,8 +109,17 @@ def get_reply(history):
         logger.error("Chat API returned an unexpected payload from %s", url)
         raise ChatError("Ms. B sent an unexpected response. Please try again.")
 
+    return message
+
+
+def get_reply(history):
+    """Return the assistant's plain-text reply (no tools) for a history."""
+    message = complete(
+        [{"role": "system", "content": SYSTEM_PROMPT}, *history]
+    )
+    reply = message.get("content")
     if isinstance(reply, str):
-        reply = _strip_thinking(reply)
+        reply = strip_thinking(reply)
     if not isinstance(reply, str) or not reply:
         raise ChatError("Ms. B sent an empty response. Please try again.")
     return reply

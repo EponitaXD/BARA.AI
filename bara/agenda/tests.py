@@ -6,8 +6,10 @@ import requests
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
-from . import chat, views
+from . import agent, chat, views
+from .agent import AgentResult
 from .chat import ChatError
 from .models import Event
 
@@ -372,11 +374,28 @@ class ChatViewTests(TestCase):
         self.assertEqual(self.client.get(self.send_url).status_code, 405)
         self.assertEqual(self.client.get(self.clear_url).status_code, 405)
 
-    @mock.patch("agenda.chat.get_reply", return_value="Hello there!")
-    def test_send_returns_reply_and_stores_history(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent",
+        return_value=AgentResult("Added it.", True),
+    )
+    def test_send_reports_events_changed(self, run_agent):
+        response = self.send("Add dentist tomorrow at 3pm")
+        self.assertEqual(
+            response.json(), {"reply": "Added it.", "events_changed": True}
+        )
+        self.assertEqual(run_agent.call_args[0][0], self.user)
+
+    @mock.patch(
+        "agenda.agent.run_agent",
+        return_value=AgentResult("Hello there!", False),
+    )
+    def test_send_returns_reply_and_stores_history(self, run_agent):
         response = self.send("Hi Ms. B")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"reply": "Hello there!"})
+        self.assertEqual(
+            response.json(),
+            {"reply": "Hello there!", "events_changed": False},
+        )
         self.assertEqual(
             self.history(),
             [
@@ -385,21 +404,27 @@ class ChatViewTests(TestCase):
             ],
         )
 
-    @mock.patch("agenda.chat.get_reply", return_value="ok")
-    def test_empty_message_is_rejected(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("ok", False)
+    )
+    def test_empty_message_is_rejected(self, run_agent):
         self.assertEqual(self.send("").status_code, 400)
         self.assertEqual(self.send("   ").status_code, 400)
-        get_reply.assert_not_called()
+        run_agent.assert_not_called()
         self.assertEqual(self.history(), [])
 
-    @mock.patch("agenda.chat.get_reply", return_value="ok")
-    def test_too_long_message_is_rejected(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("ok", False)
+    )
+    def test_too_long_message_is_rejected(self, run_agent):
         response = self.send("x" * (views.CHAT_MAX_MESSAGE_LENGTH + 1))
         self.assertEqual(response.status_code, 400)
-        get_reply.assert_not_called()
+        run_agent.assert_not_called()
 
-    @mock.patch("agenda.chat.get_reply", return_value="ok")
-    def test_invalid_payloads_are_rejected(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("ok", False)
+    )
+    def test_invalid_payloads_are_rejected(self, run_agent):
         response = self.client.post(
             self.send_url, data="not json", content_type="application/json"
         )
@@ -416,13 +441,15 @@ class ChatViewTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
-        get_reply.assert_not_called()
+        run_agent.assert_not_called()
 
-    @mock.patch("agenda.chat.get_reply", return_value="Reply")
-    def test_history_is_passed_to_the_model(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("Reply", False)
+    )
+    def test_history_is_passed_to_the_model(self, run_agent):
         self.send("first")
         self.send("second")
-        sent = get_reply.call_args[0][0]
+        sent = run_agent.call_args[0][1]
         self.assertEqual(
             sent,
             [
@@ -432,8 +459,10 @@ class ChatViewTests(TestCase):
             ],
         )
 
-    @mock.patch("agenda.chat.get_reply", return_value="Reply")
-    def test_history_is_capped(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("Reply", False)
+    )
+    def test_history_is_capped(self, run_agent):
         session = self.client.session
         session[views.CHAT_SESSION_KEY] = [
             {"role": "user" if i % 2 == 0 else "assistant", "content": str(i)}
@@ -442,20 +471,22 @@ class ChatViewTests(TestCase):
         session.save()
 
         self.send("latest")
-        sent = get_reply.call_args[0][0]
+        sent = run_agent.call_args[0][1]
         self.assertEqual(len(sent), views.CHAT_HISTORY_LIMIT)
         self.assertEqual(sent[-1], {"role": "user", "content": "latest"})
         self.assertEqual(len(self.history()), views.CHAT_HISTORY_LIMIT)
 
-    @mock.patch("agenda.chat.get_reply", side_effect=ChatError("Boom"))
-    def test_failure_returns_error_and_does_not_store_message(self, get_reply):
+    @mock.patch("agenda.agent.run_agent", side_effect=ChatError("Boom"))
+    def test_failure_returns_error_and_does_not_store_message(self, run_agent):
         response = self.send("Hello")
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json(), {"error": "Boom"})
         self.assertEqual(self.history(), [])
 
-    @mock.patch("agenda.chat.get_reply", return_value="Reply")
-    def test_clear_empties_history(self, get_reply):
+    @mock.patch(
+        "agenda.agent.run_agent", return_value=AgentResult("Reply", False)
+    )
+    def test_clear_empties_history(self, run_agent):
         self.send("Hello")
         self.assertTrue(self.history())
         response = self.client.post(self.clear_url)
@@ -607,3 +638,224 @@ class RunModelCommandTests(TestCase):
 
         command = runmodel.build_command()
         self.assertEqual(command[command.index("--port") + 1], "8001")
+
+
+EVENT_ARGS = {
+    "title": "Dentist",
+    "date": "2026-12-22",
+    "start_time": "15:00",
+    "end_time": "16:00",
+    "description": "Check-up",
+}
+
+
+def native_tool_message(*arguments, name="create_event"):
+    """Build an assistant message with native tool calls."""
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": f"srv_{index}",
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": (
+                        args if isinstance(args, str) else json.dumps(args)
+                    ),
+                },
+            }
+            for index, args in enumerate(arguments)
+        ],
+    }
+
+
+class CreateEventToolTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "lena", "lena@example.com", "S0me-str0ng-pass!"
+        )
+
+    def test_creates_event_for_user(self):
+        result = agent.create_event(self.user, dict(EVENT_ARGS))
+        self.assertTrue(result["ok"])
+        event = Event.objects.get()
+        self.assertEqual(event.pk, result["event_id"])
+        self.assertEqual(event.user, self.user)
+        self.assertEqual(event.title, "Dentist")
+        self.assertEqual(event.date, date(2026, 12, 22))
+        self.assertEqual(event.start_time, time(15, 0))
+        self.assertEqual(event.end_time, time(16, 0))
+        self.assertEqual(event.description, "Check-up")
+
+    def test_end_time_defaults_to_one_hour(self):
+        args = {k: v for k, v in EVENT_ARGS.items() if k != "end_time"}
+        args["start_time"] = "09:30"
+        result = agent.create_event(self.user, args)
+        self.assertTrue(result["ok"])
+        self.assertEqual(Event.objects.get().end_time, time(10, 30))
+
+    def test_description_defaults_to_title(self):
+        args = {k: v for k, v in EVENT_ARGS.items() if k != "description"}
+        agent.create_event(self.user, args)
+        self.assertEqual(Event.objects.get().description, "Dentist")
+
+    def test_default_duration_cannot_pass_midnight(self):
+        args = {k: v for k, v in EVENT_ARGS.items() if k != "end_time"}
+        args["start_time"] = "23:30"
+        result = agent.create_event(self.user, args)
+        self.assertFalse(result["ok"])
+        self.assertIn("end_time", result["errors"])
+        self.assertFalse(Event.objects.exists())
+
+    def test_invalid_arguments_create_nothing(self):
+        cases = {
+            "end before start": {"end_time": "14:00"},
+            "bad date": {"date": "tomorrow"},
+            "missing title": {"title": ""},
+        }
+        for label, overrides in cases.items():
+            with self.subTest(label):
+                result = agent.create_event(
+                    self.user, {**EVENT_ARGS, **overrides}
+                )
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["errors"])
+        self.assertFalse(Event.objects.exists())
+
+
+class AgentLoopTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "mia", "mia@example.com", "S0me-str0ng-pass!"
+        )
+        self.history = [{"role": "user", "content": "hi"}]
+
+    @mock.patch("agenda.chat.complete", return_value={"content": "Hello!"})
+    def test_plain_answer_without_tool_call(self, complete):
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(result, AgentResult("Hello!", False))
+        self.assertEqual(complete.call_args.kwargs["tools"], agent.TOOL_SCHEMAS)
+        system = complete.call_args[0][0][0]
+        self.assertEqual(system["role"], "system")
+        self.assertIn(timezone.localdate().isoformat(), system["content"])
+
+    @mock.patch("agenda.chat.complete")
+    def test_tool_call_then_final_answer(self, complete):
+        complete.side_effect = [
+            native_tool_message(EVENT_ARGS),
+            {"content": "Added the dentist."},
+        ]
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(result.reply, "Added the dentist.")
+        self.assertTrue(result.events_changed)
+        self.assertEqual(Event.objects.get().user, self.user)
+        self.assertEqual(complete.call_count, 2)
+        sent = complete.call_args_list[1][0][0]
+        tool_messages = [m for m in sent if m["role"] == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertTrue(json.loads(tool_messages[0]["content"])["ok"])
+
+    @mock.patch("agenda.chat.complete")
+    def test_multiple_tool_calls_in_one_turn(self, complete):
+        complete.side_effect = [
+            native_tool_message(
+                {**EVENT_ARGS, "date": "2026-12-21", "title": "Gym"},
+                {**EVENT_ARGS, "date": "2026-12-23", "title": "Gym"},
+            ),
+            {"content": "Added both."},
+        ]
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertTrue(result.events_changed)
+        self.assertEqual(complete.call_count, 2)
+
+    @mock.patch("agenda.chat.complete")
+    def test_text_tool_call_json_fallback(self, complete):
+        text = "<tool_call>\n{}\n</tool_call>".format(
+            json.dumps({"name": "create_event", "arguments": EVENT_ARGS})
+        )
+        complete.side_effect = [{"content": text}, {"content": "Done."}]
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(Event.objects.get().title, "Dentist")
+        self.assertEqual(result, AgentResult("Done.", True))
+
+    @mock.patch("agenda.chat.complete")
+    def test_text_tool_call_xml_fallback(self, complete):
+        text = (
+            "<tool_call>\n<function=create_event>\n"
+            "<parameter=title>\nDentist\n</parameter>\n"
+            "<parameter=date>\n2026-12-22\n</parameter>\n"
+            "<parameter=start_time>\n15:00\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        complete.side_effect = [{"content": text}, {"content": "Done."}]
+        result = agent.run_agent(self.user, self.history)
+        event = Event.objects.get()
+        self.assertEqual(event.start_time, time(15, 0))
+        self.assertEqual(event.end_time, time(16, 0))
+        self.assertTrue(result.events_changed)
+
+    @mock.patch("agenda.chat.complete")
+    def test_malformed_arguments_are_reported_to_the_model(self, complete):
+        complete.side_effect = [
+            native_tool_message("{not json"),
+            {"content": "Sorry, I could not add it."},
+        ]
+        result = agent.run_agent(self.user, self.history)
+        self.assertFalse(Event.objects.exists())
+        self.assertEqual(result.events_changed, False)
+        sent = complete.call_args_list[1][0][0]
+        tool_message = [m for m in sent if m["role"] == "tool"][0]
+        self.assertFalse(json.loads(tool_message["content"])["ok"])
+
+    @mock.patch("agenda.chat.complete")
+    def test_unknown_tool_is_reported_to_the_model(self, complete):
+        complete.side_effect = [
+            native_tool_message({}, name="delete_everything"),
+            {"content": "I can't do that."},
+        ]
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(result.reply, "I can't do that.")
+        sent = complete.call_args_list[1][0][0]
+        tool_message = [m for m in sent if m["role"] == "tool"][0]
+        self.assertIn("Unknown tool", json.loads(tool_message["content"])["error"])
+
+    @override_settings(AGENT_MAX_STEPS=3)
+    @mock.patch("agenda.chat.complete")
+    def test_step_cap_stops_runaway_loops(self, complete):
+        complete.return_value = native_tool_message({}, name="unknown_tool")
+        result = agent.run_agent(self.user, self.history)
+        self.assertEqual(complete.call_count, 3)
+        self.assertIn("couldn't finish", result.reply)
+        self.assertFalse(result.events_changed)
+
+    @mock.patch("agenda.chat.complete")
+    def test_model_cannot_choose_the_user(self, complete):
+        other = User.objects.create_user(
+            "nina", "nina@example.com", "S0me-str0ng-pass!"
+        )
+        complete.side_effect = [
+            native_tool_message(
+                {**EVENT_ARGS, "user": other.pk, "user_id": other.pk}
+            ),
+            {"content": "Done."},
+        ]
+        agent.run_agent(self.user, self.history)
+        self.assertEqual(Event.objects.get().user, self.user)
+
+    @mock.patch("agenda.chat.complete")
+    def test_failure_after_creating_event_still_reports_it(self, complete):
+        complete.side_effect = [
+            native_tool_message(EVENT_ARGS),
+            ChatError("down"),
+        ]
+        result = agent.run_agent(self.user, self.history)
+        self.assertTrue(result.events_changed)
+        self.assertTrue(result.reply.startswith("I added"))
+        self.assertIn("Dentist", result.reply)
+
+    @mock.patch("agenda.chat.complete", side_effect=ChatError("down"))
+    def test_failure_without_events_propagates(self, complete):
+        with self.assertRaises(ChatError):
+            agent.run_agent(self.user, self.history)

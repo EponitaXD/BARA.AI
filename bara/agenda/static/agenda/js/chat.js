@@ -152,6 +152,10 @@
       .then(function (result) {
         if (result.ok && result.data.reply) {
           showReply(pending, result.data.reply);
+          if (result.data.events_changed) {
+            // Events were created: reload so the agenda shows them.
+            window.location.reload();
+          }
         } else {
           showError(
             pending,

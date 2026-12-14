@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import chat as chat_service
+from . import agent as agent_service
 from .chat import ChatError
 from .forms import EventForm, SignUpForm
 from .models import Event
@@ -166,14 +166,17 @@ def chat_send(request):
     ]
 
     try:
-        reply = chat_service.get_reply(candidate)
+        result = agent_service.run_agent(request.user, candidate)
     except ChatError as exc:
         return JsonResponse({"error": str(exc)}, status=502)
 
+    # Only the user and final assistant messages are kept in the session.
     request.session[CHAT_SESSION_KEY] = (
-        candidate + [{"role": "assistant", "content": reply}]
+        candidate + [{"role": "assistant", "content": result.reply}]
     )[-CHAT_HISTORY_LIMIT:]
-    return JsonResponse({"reply": reply})
+    return JsonResponse(
+        {"reply": result.reply, "events_changed": result.events_changed}
+    )
 
 
 @login_required
