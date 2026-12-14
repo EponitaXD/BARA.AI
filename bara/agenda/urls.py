@@ -5,7 +5,13 @@ from . import views
 from .forms import LoginForm
 
 urlpatterns = [
-    path("", views.index, name="index"),
+    path("", views.agenda_week, name="index"),
+    path(
+        "week/<int:year>/<int:month>/<int:day>/",
+        views.agenda_week,
+        name="agenda_week",
+    ),
+    path("events/new/", views.event_create, name="event_create"),
     path(
         "login/",
         auth_views.LoginView.as_view(

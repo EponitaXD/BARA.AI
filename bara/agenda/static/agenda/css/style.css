@@ -102,6 +102,68 @@ body {
   background: var(--bara-accent-soft);
 }
 
+/* Weekly agenda */
+.bara-week {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 1rem;
+}
+
+@media (min-width: 1200px) {
+  .bara-week {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+.bara-day {
+  min-height: 200px;
+}
+
+.bara-day-today {
+  border-color: var(--bara-accent);
+  background: linear-gradient(180deg, var(--bara-accent-soft) 0%, var(--bara-surface) 110px);
+  box-shadow: 0 10px 30px rgba(99, 102, 241, 0.18);
+}
+
+.bara-day-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bara-muted);
+}
+
+.bara-day-number {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.bara-add-day {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  line-height: 1;
+}
+
+.bara-event {
+  background: var(--bara-accent-soft);
+  border-left: 3px solid var(--bara-accent);
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.bara-event-time {
+  font-weight: 700;
+  color: var(--bara-accent-dark);
+}
+
+.bara-event-description {
+  overflow-wrap: anywhere;
+}
+
 /* Footer */
 .bara-footer {
   color: var(--bara-muted);

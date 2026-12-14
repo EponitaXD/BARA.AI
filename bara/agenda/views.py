@@ -1,25 +1,110 @@
+from collections import defaultdict
+from datetime import date, timedelta
+
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
+from django.http import Http404
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-from .forms import SignUpForm
+from .forms import EventForm, SignUpForm
+from .models import Event
 
-# Create your views here.
-def index(request):
-    return HttpResponse("Hello, world. You're at the agenda index.")
+
+def _week_start(day):
+    """Return the Sunday that starts the week containing `day`."""
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+def _week_url(day):
+    return reverse("agenda_week", args=[day.year, day.month, day.day])
+
+
+def _render_week(request, anchor, form=None, show_modal=False):
+    today = timezone.localdate()
+    try:
+        week_start = _week_start(anchor)
+        week_end = week_start + timedelta(days=6)
+        prev_url = _week_url(week_start - timedelta(days=7))
+        next_url = _week_url(week_start + timedelta(days=7))
+    except OverflowError:
+        raise Http404("Week out of range.")
+
+    default_date = today if week_start <= today <= week_end else week_start
+
+    events_by_date = defaultdict(list)
+    events = Event.objects.filter(
+        user=request.user, date__range=(week_start, week_end)
+    )
+    for event in events:
+        events_by_date[event.date].append(event)
+
+    days = []
+    for offset in range(7):
+        day = week_start + timedelta(days=offset)
+        days.append(
+            {
+                "date": day,
+                "events": events_by_date.get(day, []),
+                "is_today": day == today,
+            }
+        )
+
+    if form is None:
+        form = EventForm(initial={"date": default_date})
+
+    context = {
+        "week_start": week_start,
+        "week_end": week_end,
+        "days": days,
+        "prev_url": prev_url,
+        "next_url": next_url,
+        "today_url": reverse("index"),
+        "default_date": default_date,
+        "form": form,
+        "show_modal": show_modal,
+    }
+    return render(request, "agenda/week.html", context)
+
+
+@login_required
+def agenda_week(request, year=None, month=None, day=None):
+    if year is None:
+        anchor = timezone.localdate()
+    else:
+        try:
+            anchor = date(year, month, day)
+        except ValueError:
+            raise Http404("Invalid date.")
+    return _render_week(request, anchor)
+
+
+@login_required
+@require_POST
+def event_create(request):
+    form = EventForm(request.POST)
+    if form.is_valid():
+        event = form.save(commit=False)
+        event.user = request.user
+        event.save()
+        return redirect(_week_url(event.date))
+
+    anchor = form.cleaned_data.get("date") or timezone.localdate()
+    return _render_week(request, anchor, form=form, show_modal=True)
 
 
 def signup(request):
     if request.user.is_authenticated:
-        return redirect("account")
+        return redirect("index")
 
     if request.method == "POST":
         form = SignUpForm(request.POST)
         if form.is_valid():
             user = form.save()
             login(request, user)
-            return redirect("account")
+            return redirect("index")
     else:
         form = SignUpForm()
 

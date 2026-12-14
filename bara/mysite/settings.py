@@ -122,7 +122,7 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth
 
 LOGIN_URL = 'login'
-LOGIN_REDIRECT_URL = 'account'
+LOGIN_REDIRECT_URL = 'index'
 LOGOUT_REDIRECT_URL = 'login'
 
 

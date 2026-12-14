@@ -2,6 +2,8 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
 
+from .models import Event
+
 
 class BootstrapFormMixin:
     """Adds the Bootstrap `form-control` class to every field widget."""
@@ -31,3 +33,29 @@ class SignUpForm(BootstrapFormMixin, UserCreationForm):
                 "An account with this email already exists."
             )
         return email
+
+
+class EventForm(BootstrapFormMixin, forms.ModelForm):
+    class Meta:
+        model = Event
+        fields = ("date", "start_time", "end_time", "description")
+        widgets = {
+            "date": forms.DateInput(
+                attrs={"type": "date"}, format="%Y-%m-%d"
+            ),
+            "start_time": forms.TimeInput(
+                attrs={"type": "time"}, format="%H:%M"
+            ),
+            "end_time": forms.TimeInput(
+                attrs={"type": "time"}, format="%H:%M"
+            ),
+            "description": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start = cleaned_data.get("start_time")
+        end = cleaned_data.get("end_time")
+        if start and end and end <= start:
+            self.add_error("end_time", "End time must be after the start time.")
+        return cleaned_data
