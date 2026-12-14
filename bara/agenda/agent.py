@@ -1,6 +1,7 @@
 """Agent loop for the Ms. B assistant.
 
-The model can call tools (currently only `create_event`). Our code validates
+The model can call tools to find, create, edit, reschedule and delete events.
+Our code validates
 and executes every tool call, appends the result to the conversation and asks
 the model again, until it answers with plain text or the step limit is hit.
 """
@@ -11,16 +12,20 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from . import chat
 from .chat import ChatError
 from .forms import EventForm
+from .models import Event
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DURATION = timedelta(hours=1)
 MAX_TOOL_CALLS_PER_STEP = 10
+MAX_FIND_RESULTS = 10
+_BASE_DATE = date(2000, 1, 1)
 
 # Fallback parsing for servers that return tool calls as plain text.
 _TOOL_CALL_BLOCK = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
@@ -74,7 +79,96 @@ CREATE_EVENT_TOOL = {
     },
 }
 
-TOOL_SCHEMAS = [CREATE_EVENT_TOOL]
+
+def _string(description):
+    return {"type": "string", "description": description}
+
+
+def _event_id_property():
+    return {
+        "type": "integer",
+        "description": "The event_id returned by find_events.",
+    }
+
+
+def _tool(name, description, properties, required=()):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": list(required),
+            },
+        },
+    }
+
+
+FIND_EVENTS_TOOL = _tool(
+    "find_events",
+    (
+        "Search the user's agenda and return matching events with their "
+        "event_id. Always use it before deleting, updating or rescheduling "
+        "an event. Without date filters it only returns events from today "
+        "onward."
+    ),
+    {
+        "query": _string("Text to look for in event titles and descriptions."),
+        "date": _string("Only events on this date, as YYYY-MM-DD."),
+        "date_from": _string(
+            "Only events on or after this date, as YYYY-MM-DD."
+        ),
+        "date_to": _string(
+            "Only events on or before this date, as YYYY-MM-DD."
+        ),
+    },
+)
+
+DELETE_EVENT_TOOL = _tool(
+    "delete_event",
+    "Delete one event, identified by the event_id returned by find_events.",
+    {"event_id": _event_id_property()},
+    required=["event_id"],
+)
+
+UPDATE_EVENT_TOOL = _tool(
+    "update_event",
+    (
+        "Change the title and/or description of an event. Only the given "
+        "fields change. To change the date or times use reschedule_event."
+    ),
+    {
+        "event_id": _event_id_property(),
+        "title": _string("New title."),
+        "description": _string("New description."),
+    },
+    required=["event_id"],
+)
+
+RESCHEDULE_EVENT_TOOL = _tool(
+    "reschedule_event",
+    (
+        "Move an event to another date and/or time. Only the given fields "
+        "change. If only start_time is given, the event keeps its duration."
+    ),
+    {
+        "event_id": _event_id_property(),
+        "date": _string("New date as YYYY-MM-DD."),
+        "start_time": _string("New start time as 24-hour HH:MM."),
+        "end_time": _string("New end time as 24-hour HH:MM."),
+    },
+    required=["event_id"],
+)
+
+TOOL_SCHEMAS = [
+    CREATE_EVENT_TOOL,
+    FIND_EVENTS_TOOL,
+    DELETE_EVENT_TOOL,
+    UPDATE_EVENT_TOOL,
+    RESCHEDULE_EVENT_TOOL,
+]
 
 
 @dataclass
@@ -98,8 +192,16 @@ def _system_prompt():
         "missing, ask the user instead of guessing. Call the tool once per "
         "event. After the tool results, confirm briefly what was created. "
         "If a tool returns an error, fix the arguments and try again, or "
-        "ask the user. Never say an event was created unless the tool "
-        "reported success."
+        "ask the user. Never say an action was done unless the tool "
+        "reported success. "
+        "To delete, edit or reschedule an event, first call find_events to "
+        "look it up, then use the event_id it returned with delete_event, "
+        "update_event (title or description) or reschedule_event (date or "
+        "times). Never invent an event_id. If find_events returns several "
+        "plausible events, ask the user which one they mean; if it returns "
+        "none, tell the user. Only delete an event when the user clearly "
+        "asked for it and exactly one event matched. When rescheduling with "
+        "only a new start time, the event keeps its duration."
     )
 
 
@@ -174,7 +276,200 @@ def create_event(user, arguments):
     return {"ok": True, "event_id": event.pk, "summary": _summarize(event)}
 
 
-TOOLS = {"create_event": create_event}
+def _form_errors(form):
+    return {
+        field: [str(error) for error in errors]
+        for field, errors in form.errors.items()
+    }
+
+
+def _parse_date(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _event_data(event):
+    return {
+        "event_id": event.pk,
+        "title": event.title,
+        "date": event.date.isoformat(),
+        "start_time": f"{event.start_time:%H:%M}",
+        "end_time": f"{event.end_time:%H:%M}",
+        "description": event.description,
+    }
+
+
+def _get_event(user, arguments):
+    """Return (event, None), or (None, error result) if it can't be used."""
+    raw = arguments.get("event_id")
+    try:
+        if isinstance(raw, bool):
+            raise ValueError
+        event_id = int(raw)
+    except (TypeError, ValueError):
+        return None, {
+            "ok": False,
+            "error": "event_id must be an integer returned by find_events.",
+        }
+    event = Event.objects.filter(pk=event_id, user=user).first()
+    if event is None:
+        return None, {
+            "ok": False,
+            "error": (
+                f"No event with id {event_id} was found. "
+                "Use find_events to look it up."
+            ),
+        }
+    return event, None
+
+
+def _apply_update(event, values):
+    """Validate `values` merged over the event's data, then save."""
+    data = {
+        "title": event.title,
+        "date": event.date.isoformat(),
+        "start_time": f"{event.start_time:%H:%M}",
+        "end_time": f"{event.end_time:%H:%M}",
+        "description": event.description,
+    }
+    data.update(values)
+    form = EventForm(data, instance=event)
+    if not form.is_valid():
+        return {"ok": False, "errors": _form_errors(form)}
+    event = form.save()
+    return {"ok": True, "event_id": event.pk, "summary": _summarize(event)}
+
+
+def find_events(user, arguments):
+    """List the user's events, from today onward unless dates are given."""
+    parsed = {}
+    errors = {}
+    for name in ("date", "date_from", "date_to"):
+        value = _text(arguments.get(name))
+        if not value:
+            continue
+        parsed_value = _parse_date(value)
+        if parsed_value is None:
+            errors[name] = ["Use the format YYYY-MM-DD."]
+        else:
+            parsed[name] = parsed_value
+    if errors:
+        return {"ok": False, "errors": errors}
+
+    events = Event.objects.filter(user=user)
+    if "date" in parsed:
+        events = events.filter(date=parsed["date"])
+    else:
+        events = events.filter(
+            date__gte=parsed.get("date_from") or timezone.localdate()
+        )
+        if "date_to" in parsed:
+            events = events.filter(date__lte=parsed["date_to"])
+
+    query = _text(arguments.get("query"))
+    if query:
+        events = events.filter(
+            Q(title__icontains=query) | Q(description__icontains=query)
+        )
+
+    found = list(events[: MAX_FIND_RESULTS + 1])
+    return {
+        "ok": True,
+        "count": min(len(found), MAX_FIND_RESULTS),
+        "truncated": len(found) > MAX_FIND_RESULTS,
+        "events": [_event_data(event) for event in found[:MAX_FIND_RESULTS]],
+    }
+
+
+def delete_event(user, arguments):
+    """Delete one of the user's events."""
+    event, error = _get_event(user, arguments)
+    if error:
+        return error
+    summary = _summarize(event)
+    event.delete()
+    return {"ok": True, "summary": summary}
+
+
+def update_event(user, arguments):
+    """Change the title and/or description of one of the user's events."""
+    event, error = _get_event(user, arguments)
+    if error:
+        return error
+    values = {
+        name: _text(arguments.get(name))
+        for name in ("title", "description")
+        if _text(arguments.get(name))
+    }
+    if not values:
+        return {
+            "ok": False,
+            "error": "Provide a new title and/or description.",
+        }
+    return _apply_update(event, values)
+
+
+def reschedule_event(user, arguments):
+    """Change the date and/or times of one of the user's events."""
+    event, error = _get_event(user, arguments)
+    if error:
+        return error
+
+    new_date = _text(arguments.get("date"))
+    new_start = _text(arguments.get("start_time"))
+    new_end = _text(arguments.get("end_time"))
+    if not (new_date or new_start or new_end):
+        return {
+            "ok": False,
+            "error": "Provide a new date, start_time and/or end_time.",
+        }
+
+    values = {}
+    if new_date:
+        values["date"] = new_date
+    if new_start:
+        values["start_time"] = new_start
+        if not new_end:
+            # Keep the event's duration by shifting the end time.
+            start_time = _parse_time(new_start)
+            if start_time is not None:
+                duration = datetime.combine(
+                    _BASE_DATE, event.end_time
+                ) - datetime.combine(_BASE_DATE, event.start_time)
+                end_dt = datetime.combine(_BASE_DATE, start_time) + duration
+                if end_dt.date() != _BASE_DATE:
+                    return {
+                        "ok": False,
+                        "errors": {
+                            "end_time": [
+                                "Keeping the duration would run past "
+                                "midnight. Ask the user for an end time."
+                            ]
+                        },
+                    }
+                values["end_time"] = end_dt.strftime("%H:%M")
+    if new_end:
+        values["end_time"] = new_end
+    return _apply_update(event, values)
+
+
+TOOLS = {
+    "create_event": create_event,
+    "find_events": find_events,
+    "delete_event": delete_event,
+    "update_event": update_event,
+    "reschedule_event": reschedule_event,
+}
+
+# Tools that change the agenda, and how their results are reported.
+ACTION_LABELS = {
+    "create_event": "Added",
+    "delete_event": "Deleted",
+    "update_event": "Updated",
+    "reschedule_event": "Moved",
+}
 
 
 def _run_tool(user, call):
@@ -289,23 +584,24 @@ def _extract(message, content, step):
 # ---- Loop -------------------------------------------------------------------
 
 
-def _summary_reply(created):
-    if created:
-        return "I added: " + "; ".join(created) + "."
+def _summary_reply(actions):
+    if actions:
+        return "Done: " + "; ".join(actions) + "."
     return "I couldn't finish that. Please try rephrasing your request."
 
 
 def run_agent(user, history):
     """Answer the conversation, calling tools on behalf of `user`."""
     messages = [{"role": "system", "content": _system_prompt()}, *history]
-    created = []
+    actions = []
+    performed = set()
 
     for step in range(settings.AGENT_MAX_STEPS):
         try:
             message = chat.complete(messages, tools=TOOL_SCHEMAS)
         except ChatError:
-            if created:
-                return AgentResult(_summary_reply(created), True)
+            if actions:
+                return AgentResult(_summary_reply(actions), True)
             raise
 
         content = message.get("content")
@@ -314,12 +610,12 @@ def run_agent(user, history):
 
         if not calls:
             if not text:
-                if created:
-                    return AgentResult(_summary_reply(created), True)
+                if actions:
+                    return AgentResult(_summary_reply(actions), True)
                 raise ChatError(
                     "Ms. B sent an empty response. Please try again."
                 )
-            return AgentResult(text, bool(created))
+            return AgentResult(text, bool(actions))
 
         messages.append(
             {
@@ -339,9 +635,28 @@ def run_agent(user, history):
             }
         )
         for call in calls:
-            result = _run_tool(user, call)
-            if call["name"] == "create_event" and result.get("ok"):
-                created.append(result["summary"])
+            key = None
+            if call["name"] in ACTION_LABELS and not call["error"]:
+                key = (
+                    call["name"],
+                    json.dumps(call["arguments"], sort_keys=True),
+                )
+            if key is not None and key in performed:
+                # A looping model repeated an action that already succeeded.
+                result = {
+                    "ok": True,
+                    "skipped": True,
+                    "note": (
+                        "This exact action was already done in this "
+                        "request. Do not repeat it."
+                    ),
+                }
+            else:
+                result = _run_tool(user, call)
+                if key is not None and result.get("ok"):
+                    performed.add(key)
+                    label = ACTION_LABELS[call["name"]]
+                    actions.append(f"{label} {result['summary']}")
             messages.append(
                 {
                     "role": "tool",
@@ -350,4 +665,4 @@ def run_agent(user, history):
                 }
             )
 
-    return AgentResult(_summary_reply(created), bool(created))
+    return AgentResult(_summary_reply(actions), bool(actions))

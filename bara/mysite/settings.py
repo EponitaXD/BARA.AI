@@ -152,4 +152,4 @@ OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'http://localhost:8001/v1')
 CHAT_TIMEOUT_SECONDS = int(os.environ.get('CHAT_TIMEOUT_SECONDS', '120'))
 CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '512'))
 # Maximum number of model calls per chat message in the agent loop.
-AGENT_MAX_STEPS = int(os.environ.get('AGENT_MAX_STEPS', '5'))
+AGENT_MAX_STEPS = int(os.environ.get('AGENT_MAX_STEPS', '6'))
