@@ -1,0 +1,110 @@
+:root {
+  --bara-bg: #f6f8fc;
+  --bara-surface: #ffffff;
+  --bara-text: #1e293b;
+  --bara-muted: #64748b;
+  --bara-accent: #6366f1;
+  --bara-accent-dark: #4f46e5;
+  --bara-accent-soft: #eef2ff;
+  --bara-border: #e2e8f0;
+
+  --bs-body-bg: var(--bara-bg);
+  --bs-body-color: var(--bara-text);
+  --bs-link-color: var(--bara-accent-dark);
+  --bs-link-hover-color: var(--bara-accent);
+  --bs-secondary-color: var(--bara-muted);
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: linear-gradient(180deg, var(--bara-accent-soft) 0%, var(--bara-bg) 280px);
+  background-attachment: fixed;
+}
+
+/* Navbar */
+.bara-navbar {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--bara-border);
+}
+
+.bara-brand {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--bara-text);
+}
+
+.bara-brand span {
+  color: var(--bara-accent);
+}
+
+/* Cards */
+.bara-card {
+  background: var(--bara-surface);
+  border: 1px solid var(--bara-border);
+  border-radius: 1.25rem;
+  box-shadow: 0 10px 30px rgba(99, 102, 241, 0.08);
+}
+
+/* Forms */
+.form-control {
+  border-radius: 0.75rem;
+  border-color: var(--bara-border);
+  padding: 0.65rem 0.9rem;
+}
+
+.form-control:focus {
+  border-color: var(--bara-accent);
+  box-shadow: 0 0 0 0.2rem rgba(99, 102, 241, 0.15);
+}
+
+.form-text ul {
+  padding-left: 1.1rem;
+  margin-bottom: 0;
+}
+
+/* Buttons */
+.btn {
+  border-radius: 0.75rem;
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--bara-accent);
+  --bs-btn-border-color: var(--bara-accent);
+  --bs-btn-hover-bg: var(--bara-accent-dark);
+  --bs-btn-hover-border-color: var(--bara-accent-dark);
+  --bs-btn-active-bg: var(--bara-accent-dark);
+  --bs-btn-active-border-color: var(--bara-accent-dark);
+  --bs-btn-disabled-bg: var(--bara-accent);
+  --bs-btn-disabled-border-color: var(--bara-accent);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--bara-accent-dark);
+  --bs-btn-border-color: var(--bara-accent);
+  --bs-btn-hover-bg: var(--bara-accent);
+  --bs-btn-hover-border-color: var(--bara-accent);
+  --bs-btn-active-bg: var(--bara-accent-dark);
+  --bs-btn-active-border-color: var(--bara-accent-dark);
+}
+
+/* Account */
+.bara-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--bara-accent-dark);
+  background: var(--bara-accent-soft);
+}
+
+/* Footer */
+.bara-footer {
+  color: var(--bara-muted);
+  border-top: 1px solid var(--bara-border);
+  background: rgba(255, 255, 255, 0.6);
+}
