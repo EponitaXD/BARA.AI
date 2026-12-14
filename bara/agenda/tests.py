@@ -590,10 +590,11 @@ class RunModelCommandTests(TestCase):
             [
                 "transformers",
                 "serve",
-                "--force-model",
                 "Qwen/Qwen3.5-0.8B",
                 "--port",
                 "9123",
+                "--reasoning",
+                "on",
             ],
         )
 
@@ -601,4 +602,5 @@ class RunModelCommandTests(TestCase):
     def test_command_falls_back_to_default_port(self):
         from agenda.management.commands import runmodel
 
-        self.assertEqual(runmodel.build_command()[-1], "8001")
+        command = runmodel.build_command()
+        self.assertEqual(command[command.index("--port") + 1], "8001")

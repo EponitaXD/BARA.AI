@@ -14,10 +14,11 @@ def build_command(executable="transformers"):
     return [
         executable,
         "serve",
-        "--force-model",
         settings.OPENAI_MODEL,
         "--port",
         str(port),
+        "--reasoning",
+        "on",
     ]
 
 
