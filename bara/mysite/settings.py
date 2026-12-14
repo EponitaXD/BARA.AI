@@ -149,5 +149,5 @@ MAILERS = {
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'Qwen/Qwen3.5-0.8B')
 OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'http://localhost:8001/v1')
-CHAT_TIMEOUT_SECONDS = int(os.environ.get('CHAT_TIMEOUT_SECONDS', '300'))
-CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '2048'))
+CHAT_TIMEOUT_SECONDS = int(os.environ.get('CHAT_TIMEOUT_SECONDS', '120'))
+CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '512'))

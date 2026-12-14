@@ -51,6 +51,8 @@ def get_reply(history):
         "model": settings.OPENAI_MODEL,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history],
         "max_tokens": settings.CHAT_MAX_TOKENS,
+        # Disable Qwen3's reasoning phase for fast, direct replies.
+        "chat_template_kwargs": {"enable_thinking": False},
     }
 
     try:

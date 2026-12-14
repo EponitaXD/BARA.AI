@@ -18,7 +18,7 @@ def build_command(executable="transformers"):
         "--port",
         str(port),
         "--reasoning",
-        "on",
+        "off",
     ]
 
 

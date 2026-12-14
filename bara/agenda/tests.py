@@ -545,6 +545,9 @@ class ChatServiceTests(TestCase):
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-key")
         self.assertEqual(kwargs["timeout"], 5)
         self.assertEqual(kwargs["json"]["model"], "test-model")
+        self.assertEqual(
+            kwargs["json"]["chat_template_kwargs"], {"enable_thinking": False}
+        )
         messages = kwargs["json"]["messages"]
         self.assertEqual(messages[0]["role"], "system")
         self.assertEqual(messages[1:], self.history)
@@ -594,7 +597,7 @@ class RunModelCommandTests(TestCase):
                 "--port",
                 "9123",
                 "--reasoning",
-                "on",
+                "off",
             ],
         )
 
