@@ -93,7 +93,9 @@ sqlparse==0.6.1
 starlette==0.52.1
 tiktoken==0.12.0
 tokenizers==0.22.2
+torch
 tqdm==4.67.3
+transformers[serving]
 tree-sitter==0.25.2
 tree-sitter-c-sharp==0.23.1
 tree-sitter-embedded-template==0.25.0

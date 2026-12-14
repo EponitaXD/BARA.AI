@@ -575,3 +575,30 @@ class ChatServiceTests(TestCase):
         )
         with self.assertRaises(ChatError):
             chat.get_reply(self.history)
+
+
+class RunModelCommandTests(TestCase):
+    @override_settings(
+        OPENAI_MODEL="Qwen/Qwen3.5-0.8B",
+        OPENAI_BASE_URL="http://localhost:9123/v1",
+    )
+    def test_command_uses_model_and_port_from_settings(self):
+        from agenda.management.commands import runmodel
+
+        self.assertEqual(
+            runmodel.build_command("transformers"),
+            [
+                "transformers",
+                "serve",
+                "--force-model",
+                "Qwen/Qwen3.5-0.8B",
+                "--port",
+                "9123",
+            ],
+        )
+
+    @override_settings(OPENAI_BASE_URL="http://localhost/v1")
+    def test_command_falls_back_to_default_port(self):
+        from agenda.management.commands import runmodel
+
+        self.assertEqual(runmodel.build_command()[-1], "8001")
