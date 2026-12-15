@@ -104,8 +104,8 @@ def complete(messages, tools=None):
     except requests.ConnectionError as exc:
         logger.error("Could not connect to the chat server at %s: %r", url, exc)
         raise ChatError(
-            "Ms. B's local model is not running. Please start the model "
-            "server and try again."
+            "Ms. B's model server is unreachable. Please try again in a "
+            "moment."
         )
     except requests.RequestException as exc:
         logger.error("Chat API request to %s failed: %r", url, exc)

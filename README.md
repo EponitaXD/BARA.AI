@@ -55,7 +55,7 @@ through tool calling.
 .
 ├── README.md
 ├── LICENSE
-├── requirements.txt              # Development dependencies (full pinned list)
+├── requirements.txt              # Development dependencies (runtime + flake8 + local model)
 ├── requirements-prod.txt         # Runtime-only dependencies (Docker image)
 ├── .env.example                  # Template for the local development .env
 ├── .env.prod.example             # Template for the production .env
@@ -118,13 +118,14 @@ Run everything from the repository root.
    pip install -r requirements.txt
    ```
 
-   The file includes Django, `requests` and `python-dotenv` for the web app,
-   plus `transformers[serving]` and `torch`, which provide the
-   `transformers serve` command used for the local model. Those are large
-   downloads. It also lists development tools such as `flake8` and
-   `aider-chat`, which the app does not need at runtime. The production
-   Docker image installs `requirements-prod.txt` instead, which only has the
-   runtime packages.
+   `requirements.txt` includes `requirements-prod.txt` (Django, `requests`,
+   `python-dotenv`, `psycopg`, `gunicorn`, `whitenoise`...), plus `flake8` and
+   `transformers[serving]` / `torch`, which provide the `transformers serve`
+   command used for the local model. Those are large downloads. Only direct
+   dependencies are listed and pip resolves the rest. The production Docker
+   image installs only `requirements-prod.txt`. Developer tools such as
+   `aider-chat` are not listed; install them separately (for example with
+   `pipx`).
 
 2. Create your `.env` file from the provided template (see
    [Configuration](#configuration)). It sets `DJANGO_DEBUG=True` and the local
@@ -184,7 +185,7 @@ The real `.env` file must never be committed.
 | `CHAT_MAX_TOKENS_PARAM` | `max_tokens`                  | Name of the token-limit field in the request (`max_completion_tokens` for some newer OpenAI models). |
 | `CHAT_EXTRA_BODY`       | *(empty)*                     | JSON object merged into every request body, e.g. `{"chat_template_kwargs": {"enable_thinking": false}}` for a local Qwen3 server. Leave empty for hosted APIs, which reject unknown fields. |
 
-Other relevant settings: `TIME_ZONE = 'UTC'`, `USE_TZ = True`,
+Other relevant settings: `USE_TZ = True`,
 `LOGIN_URL = 'login'`, `LOGIN_REDIRECT_URL = 'index'`,
 `LOGOUT_REDIRECT_URL = 'login'`.
 
@@ -204,6 +205,7 @@ Django and database variables:
 | `POSTGRES_PORT`          | `5432`        | Database port.                                                      |
 | `POSTGRES_SSLMODE`       | *(unset)*     | e.g. `require` for RDS.                                             |
 | `LOG_LEVEL`              | `INFO`        | Log level for application logs (written to stdout).                 |
+| `DJANGO_TIME_ZONE`       | `UTC`         | Time zone name (e.g. `America/Bogota`). It decides what "today" means for the week view and for Ms. B's relative dates. |
 
 ## Account management
 
@@ -237,7 +239,7 @@ custom `runmodel` command). It sets `DJANGO_SETTINGS_MODULE` to
 
 | File          | Description                                                                                       |
 |---------------|---------------------------------------------------------------------------------------------------|
-| `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware (plus WhiteNoise when `DEBUG` is off), template engine (app directories), PostgreSQL database, static files, HTTPS / security options, logging, password validators, auth redirects, the `MAILERS` console email backend and the Ms. B / LLM settings. Everything environment-specific is read from environment variables; `.env` is loaded from the repository root. |
+| `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware (plus WhiteNoise when `DEBUG` is off), template engine (app directories), PostgreSQL database, static files, HTTPS / security options, logging, password validators, auth redirects, the `MAILERS` email backend (console when `DEBUG` is on, dummy otherwise, since the app sends no email) and the Ms. B / LLM settings. Everything environment-specific is read from environment variables; `.env` is loaded from the repository root. |
 | `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); redirects `/` to the agenda, mounts the `agenda` app under `/agenda/` and the Django admin under `/admin/`. |
 | `wsgi.py`     | WSGI entry point (`WSGI_APPLICATION = 'mysite.wsgi.application'`).                                |
 | `asgi.py`     | ASGI entry point.                                                                                 |
@@ -427,9 +429,10 @@ without any agent framework. It is split into two layers:
     `chat_template_kwargs: {"enable_thinking": false}` to turn off the
     reasoning phase; hosted APIs such as OpenAI need it empty.
   - All failures are translated into `ChatError` with a **user-safe** message
-    (timeout, 401/403 bad key, 429 rate limit, 404 model not found, other HTTP
-    errors, connection refused = "local model is not running", malformed
-    payloads). Technical details go to the logs, not to the user.
+    (timeout, 400 rejected request, 401/403 bad key, 429 rate limit, 404 model
+    not found, other HTTP errors, connection failures = "model server is
+    unreachable", malformed payloads). Technical details go to the logs, not
+    to the user.
 - `strip_thinking(text)` removes `<think>...</think>` sections, including the
   case where only the closing tag is present or the block is never closed.
 - `get_reply(history)` is a plain, tool-less completion with a minimal system
@@ -561,7 +564,7 @@ Details:
 
 `bara/agenda/tests.py` mocks every model call, so the model server does not
 need to be running. PostgreSQL does need to be running (`docker compose up -d
-db`), and the database user needs the `CREATEDB` privilege because Django
+--wait db`), and the database user needs the `CREATEDB` privilege because Django
 creates a separate test database:
 
 ```bash
@@ -679,6 +682,12 @@ This section only covers the application side. Creating the cloud resources
   cookies). For plain HTTP set `DJANGO_SECURE=False` and `SITE_ADDRESS=:80`.
 - **Static files** are collected at image build time and served by WhiteNoise,
   so the admin keeps its styling with `DEBUG` off.
+- **Time zone:** set `DJANGO_TIME_ZONE` to your own zone, otherwise "today"
+  and "tomorrow" follow UTC and can be a day off in the evening.
+- **`check --deploy`:** the two HSTS warnings (include-subdomains and preload)
+  are silenced on purpose, because the app is usually served from a hostname
+  you don't own (such as sslip.io). Run it with the production variables set:
+  `DJANGO_DEBUG=False DJANGO_SECRET_KEY=... python bara/manage.py check --deploy`.
 - **Ms. B in production** uses the hosted API configured by `OPENAI_*`.
   `CHAT_EXTRA_BODY` stays empty because OpenAI rejects Qwen-specific fields.
   If a model requires `max_completion_tokens`, set `CHAT_MAX_TOKENS_PARAM`.

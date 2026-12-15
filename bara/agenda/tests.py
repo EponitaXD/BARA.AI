@@ -632,10 +632,10 @@ class ChatServiceTests(TestCase):
     @mock.patch(
         "agenda.chat.requests.post", side_effect=requests.ConnectionError
     )
-    def test_connection_error_mentions_local_model(self, post):
+    def test_connection_error_says_server_is_unreachable(self, post):
         with self.assertRaises(ChatError) as ctx:
             chat.get_reply(self.history)
-        self.assertIn("not running", str(ctx.exception))
+        self.assertIn("unreachable", str(ctx.exception))
 
     @mock.patch("agenda.chat.requests.post")
     def test_successful_reply_is_parsed(self, post):

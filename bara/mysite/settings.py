@@ -156,7 +156,8 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+# Also decides what "today" means for the week view and for Ms. B.
+TIME_ZONE = os.environ.get('DJANGO_TIME_ZONE', 'UTC')
 
 USE_I18N = True
 
@@ -191,9 +192,14 @@ LOGOUT_REDIRECT_URL = 'login'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+# The app sends no email: print it in development, discard it otherwise.
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        'BACKEND': (
+            'django.core.mail.backends.console.EmailBackend'
+            if DEBUG
+            else 'django.core.mail.backends.dummy.EmailBackend'
+        ),
     },
 }
 
@@ -210,6 +216,14 @@ if env_bool('DJANGO_SECURE', False):
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '3600'))
+
+# HSTS subdomain inclusion and preloading are left off on purpose: the app
+# is usually served from a hostname we don't own (for example sslip.io), so
+# forcing HTTPS on all its subdomains or preloading it would be wrong.
+SILENCED_SYSTEM_CHECKS = [
+    'security.W005',  # SECURE_HSTS_INCLUDE_SUBDOMAINS
+    'security.W021',  # SECURE_HSTS_PRELOAD
+]
 
 
 # Logging
