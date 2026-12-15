@@ -104,6 +104,24 @@ class AdminAccountManagementTests(TestCase):
         self.assertFalse(User.objects.filter(username="intruder").exists())
 
 
+class HealthCheckTests(TestCase):
+    def test_healthz_is_public(self):
+        response = self.client.get(reverse("healthz"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"ok")
+
+    def test_healthz_rejects_post(self):
+        self.assertEqual(self.client.post(reverse("healthz")).status_code, 405)
+
+
+class RootRedirectTests(TestCase):
+    def test_root_redirects_to_agenda(self):
+        response = self.client.get("/")
+        self.assertRedirects(
+            response, reverse("index"), fetch_redirect_response=False
+        )
+
+
 class LoginTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -569,6 +587,7 @@ class ChatViewTests(TestCase):
     OPENAI_MODEL="test-model",
     OPENAI_BASE_URL="https://example.test/v1/",
     CHAT_TIMEOUT_SECONDS=5,
+    CHAT_EXTRA_BODY={"chat_template_kwargs": {"enable_thinking": False}},
 )
 class ChatServiceTests(TestCase):
     history = [{"role": "user", "content": "Hi"}]
@@ -636,6 +655,33 @@ class ChatServiceTests(TestCase):
         messages = kwargs["json"]["messages"]
         self.assertEqual(messages[0]["role"], "system")
         self.assertEqual(messages[1:], self.history)
+
+    @override_settings(
+        CHAT_EXTRA_BODY={},
+        CHAT_MAX_TOKENS=77,
+        CHAT_MAX_TOKENS_PARAM="max_completion_tokens",
+    )
+    @mock.patch("agenda.chat.requests.post")
+    def test_payload_uses_configured_token_param_and_no_extra_body(self, post):
+        post.return_value = self.fake_response(
+            {"choices": [{"message": {"content": "Hello!"}}]}
+        )
+        chat.get_reply(self.history)
+        payload = post.call_args.kwargs["json"]
+        self.assertNotIn("chat_template_kwargs", payload)
+        self.assertNotIn("max_tokens", payload)
+        self.assertEqual(payload["max_completion_tokens"], 77)
+
+    @mock.patch("agenda.chat.requests.post")
+    def test_bad_request_is_explained(self, post):
+        response = mock.Mock(status_code=400, text="unsupported parameter")
+        response.raise_for_status.side_effect = requests.HTTPError(
+            response=response
+        )
+        post.return_value = response
+        with self.assertRaises(ChatError) as ctx:
+            chat.get_reply(self.history)
+        self.assertIn("rejected the request", str(ctx.exception))
 
     @mock.patch("agenda.chat.requests.post", side_effect=requests.Timeout)
     def test_timeout_raises_chat_error(self, post):

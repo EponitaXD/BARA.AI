@@ -20,6 +20,7 @@ through tool calling.
 7. [Django architecture in detail](#django-architecture-in-detail)
 8. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
 9. [Testing](#testing)
+10. [Deployment](#deployment)
 
 ## Features
 
@@ -37,7 +38,8 @@ through tool calling.
 
 ## Tech stack
 
-- **Python / Django 6.1.4**, SQLite database.
+- **Python / Django 6.1.4**, **PostgreSQL** (via `psycopg` 3).
+- **gunicorn**, **WhiteNoise** and **Caddy** (in Docker) for production.
 - **requests** for talking to the model server.
 - **python-dotenv** for loading settings from a `.env` file.
 - **Bootstrap** styling (forms use the `form-control` class, the chat uses
@@ -53,13 +55,19 @@ through tool calling.
 .
 ├── README.md
 ├── LICENSE
-├── requirements.txt              # Pinned Python dependencies
-├── .env.example                  # Template for the .env file
-├── .env                          # Local overrides (never committed)
+├── requirements.txt              # Development dependencies (full pinned list)
+├── requirements-prod.txt         # Runtime-only dependencies (Docker image)
+├── .env.example                  # Template for the local development .env
+├── .env.prod.example             # Template for the production .env
+├── .env                          # Your real settings (never committed)
 ├── .gitignore
+├── .dockerignore
+├── Dockerfile                    # Production image (gunicorn)
+├── docker-compose.yml            # Local PostgreSQL for development
+├── docker-compose.prod.yml       # Production stack: web + Caddy
+├── Caddyfile                     # Caddy reverse proxy / automatic HTTPS
 └── bara/
     ├── manage.py                 # Django entry point
-    ├── db.sqlite3                # SQLite database (created by migrate)
     ├── mysite/                   # Django project package (configuration)
     │   ├── __init__.py
     │   ├── settings.py
@@ -114,17 +122,26 @@ Run everything from the repository root.
    plus `transformers[serving]` and `torch`, which provide the
    `transformers serve` command used for the local model. Those are large
    downloads. It also lists development tools such as `flake8` and
-   `aider-chat`, which the app does not need at runtime.
+   `aider-chat`, which the app does not need at runtime. The production
+   Docker image installs `requirements-prod.txt` instead, which only has the
+   runtime packages.
 
-2. Optionally create your `.env` file from the provided template (see
-   [Configuration](#configuration)). The defaults already work for a local
-   setup, so this step is only needed to override them:
+2. Create your `.env` file from the provided template (see
+   [Configuration](#configuration)). It sets `DJANGO_DEBUG=True` and the local
+   PostgreSQL credentials, so it is required for local development:
 
    ```bash
    cp .env.example .env
    ```
 
-3. Create the database, create an admin account and start the web app:
+   Then start a local PostgreSQL. Docker is the easiest way; the container
+   uses the `POSTGRES_*` values from `.env`:
+
+   ```bash
+   docker compose up -d db
+   ```
+
+3. Create the tables, create an admin account and start the web app:
 
    ```bash
    python bara/manage.py migrate
@@ -162,14 +179,29 @@ The real `.env` file must never be committed.
 | `CHAT_TIMEOUT_SECONDS`  | `600`                         | Timeout per model call (generous because CPU-only machines are slow). |
 | `CHAT_MAX_TOKENS`       | `512`                         | `max_tokens` for each model call.                                   |
 | `AGENT_MAX_STEPS`       | `6`                           | Maximum number of model calls per chat message in the agent loop.   |
+| `CHAT_MAX_TOKENS_PARAM` | `max_tokens`                  | Name of the token-limit field in the request (`max_completion_tokens` for some newer OpenAI models). |
+| `CHAT_EXTRA_BODY`       | *(empty)*                     | JSON object merged into every request body, e.g. `{"chat_template_kwargs": {"enable_thinking": false}}` for a local Qwen3 server. Leave empty for hosted APIs, which reject unknown fields. |
 
 Other relevant settings: `TIME_ZONE = 'UTC'`, `USE_TZ = True`,
 `LOGIN_URL = 'login'`, `LOGIN_REDIRECT_URL = 'index'`,
 `LOGOUT_REDIRECT_URL = 'login'`.
 
-> `SECRET_KEY` is hard-coded and `DEBUG = True`, and `ALLOWED_HOSTS` is empty:
-> this is a development configuration. Change all three before any real
-> deployment.
+Django and database variables:
+
+| Variable                 | Default       | Description                                                         |
+|--------------------------|---------------|---------------------------------------------------------------------|
+| `DJANGO_DEBUG`           | `False`       | Set to `True` for local development (`.env.example` does this).     |
+| `DJANGO_SECRET_KEY`      | *(none)*      | Required when `DJANGO_DEBUG` is off; the app refuses to start without it. |
+| `DJANGO_ALLOWED_HOSTS`   | *(empty)*     | Comma-separated hostnames. `localhost` and `127.0.0.1` are always allowed. |
+| `CSRF_TRUSTED_ORIGINS`   | *(empty)*     | Comma-separated origins, e.g. `https://example.com`.                |
+| `DJANGO_SECURE`          | `False`       | Behind an HTTPS proxy: HTTPS redirect, secure cookies, HSTS. The `/agenda/healthz/` path is exempt from the redirect. |
+| `POSTGRES_DB`            | `bara`        | Database name.                                                      |
+| `POSTGRES_USER`          | `bara`        | Database user (needs `CREATEDB` to run the tests).                  |
+| `POSTGRES_PASSWORD`      | *(empty)*     | Database password.                                                  |
+| `POSTGRES_HOST`          | `localhost`   | Database host.                                                      |
+| `POSTGRES_PORT`          | `5432`        | Database port.                                                      |
+| `POSTGRES_SSLMODE`       | *(unset)*     | e.g. `require` for RDS.                                             |
+| `LOG_LEVEL`              | `INFO`        | Log level for application logs (written to stdout).                 |
 
 ## Account management
 
@@ -203,8 +235,8 @@ custom `runmodel` command). It sets `DJANGO_SETTINGS_MODULE` to
 
 | File          | Description                                                                                       |
 |---------------|---------------------------------------------------------------------------------------------------|
-| `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware, template engine (app directories), SQLite database, password validators, auth redirects, the `MAILERS` console email backend and the Ms. B / LLM settings. Loads `.env` from the repository root. |
-| `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); mounts the `agenda` app under `/agenda/` and the Django admin under `/admin/`. |
+| `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware (plus WhiteNoise when `DEBUG` is off), template engine (app directories), PostgreSQL database, static files, HTTPS / security options, logging, password validators, auth redirects, the `MAILERS` console email backend and the Ms. B / LLM settings. Everything environment-specific is read from environment variables; `.env` is loaded from the repository root. |
+| `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); redirects `/` to the agenda, mounts the `agenda` app under `/agenda/` and the Django admin under `/admin/`. |
 | `wsgi.py`     | WSGI entry point (`WSGI_APPLICATION = 'mysite.wsgi.application'`).                                |
 | `asgi.py`     | ASGI entry point.                                                                                 |
 
@@ -258,6 +290,7 @@ store data the UI would reject.
 | `chat_send`     | POST (JSON) | Chat endpoint: validates the message, runs the agent, stores history and returns JSON. |
 | `chat_clear`    | POST        | Clears the chat history stored in the session.                             |
 | `account`       | GET         | Account details page.                                                      |
+| `healthz`       | GET / HEAD  | Public liveness check returning `ok`. Does not touch the database.         |
 
 Helpers:
 
@@ -296,6 +329,7 @@ These paths are relative to the `/agenda/` prefix set in `mysite/urls.py`
 | `/login/`                              | Django `LoginView` with `LoginForm`, redirecting authenticated users |
 | `/logout/`                             | Django `LogoutView` (POST)          |
 | `/account/`                            | `account`                           |
+| `/healthz/`                            | `healthz` (no login required)       |
 
 #### Templates
 
@@ -385,9 +419,11 @@ without any agent framework. It is split into two layers:
   `{OPENAI_BASE_URL}/chat/completions` and returns the assistant **message
   dict** (which may contain `content` and/or `tool_calls`).
   - The `Authorization` header is only added if `OPENAI_API_KEY` is set.
-  - The payload includes `model`, `messages`, `max_tokens`, optional `tools`,
-    and `chat_template_kwargs: {"enable_thinking": False}` to turn off
-    Qwen3's reasoning phase for fast replies.
+  - The payload includes `model`, `messages`, the token limit (field name set
+    by `CHAT_MAX_TOKENS_PARAM`), optional `tools`, and anything in
+    `CHAT_EXTRA_BODY`. For a local Qwen3 server, `CHAT_EXTRA_BODY` carries
+    `chat_template_kwargs: {"enable_thinking": false}` to turn off the
+    reasoning phase; hosted APIs such as OpenAI need it empty.
   - All failures are translated into `ChatError` with a **user-safe** message
     (timeout, 401/403 bad key, 429 rate limit, 404 model not found, other HTTP
     errors, connection refused = "local model is not running", malformed
@@ -522,7 +558,9 @@ Details:
 ## Testing
 
 `bara/agenda/tests.py` mocks every model call, so the model server does not
-need to be running:
+need to be running. PostgreSQL does need to be running (`docker compose up -d
+db`), and the database user needs the `CREATEDB` privilege because Django
+creates a separate test database:
 
 ```bash
 python bara/manage.py test agenda
@@ -534,6 +572,8 @@ Test classes:
 |-------------------------------|-----------------------------------------------------------------|
 | `SignUpRemovedTests`          | Sign-up route is gone (404, no reverse), no sign-up link on the login page. |
 | `AdminAccountManagementTests` | Admin can create users (who can then log in) and delete users (their events are deleted too); regular users cannot use the admin. |
+| `HealthCheckTests`            | `/agenda/healthz/` is public, GET / HEAD only.                  |
+| `RootRedirectTests`           | `/` redirects to the agenda.                                    |
 | `LoginTests`                  | Login page, success redirect, failure errors.                   |
 | `AccountTests`                | Login required, account details, logout.                        |
 | `WeekViewTests`               | Login required, Sunday week start, per-user events, prev / next links, invalid dates. |
@@ -555,6 +595,97 @@ Lint with:
 ```bash
 flake8 bara
 ```
+
+## Deployment
+
+The repository is ready to run as containers on a single Linux host (for
+example an EC2 instance), with an external PostgreSQL (for example RDS) and a
+hosted OpenAI-compatible API for Ms. B:
+
+```
+Browser ──HTTPS──► Caddy (automatic Let's Encrypt) ──► gunicorn (Django + WhiteNoise)
+                                                          │
+                                  ┌───────────────────────┴───────────────┐
+                                  ▼                                       ▼
+                          PostgreSQL (RDS)                      OpenAI API (HTTPS)
+```
+
+This section only covers the application side. Creating the cloud resources
+(instance, database, security groups, IP address) is up to you.
+
+| File                       | Purpose                                                        |
+|----------------------------|----------------------------------------------------------------|
+| `Dockerfile`               | Builds the app image from `requirements-prod.txt`, runs `collectstatic`, starts gunicorn as a non-root user. |
+| `docker-compose.prod.yml`  | Runs `web` (gunicorn, with a health check) and `caddy` (ports 80 / 443). |
+| `Caddyfile`                | Reverse proxy and automatic HTTPS for `SITE_ADDRESS`.          |
+| `.env.prod.example`        | Template of every production variable.                         |
+
+### Requirements on the server
+
+- Docker with the Compose plugin and git.
+- A PostgreSQL database reachable from the server, and its credentials.
+- A hostname pointing to the server. Without a domain you can use
+  [sslip.io](https://sslip.io): the name `203-0-113-10.sslip.io` resolves to
+  the IP `203.0.113.10`, and Caddy can get a real certificate for it. Use a
+  fixed IP address, otherwise the name changes when the IP does.
+- Ports 80 and 443 open to the internet (Caddy needs both to get the
+  certificate).
+- An OpenAI API key with its own billing balance (cloud credits do not pay
+  for it).
+
+### Steps
+
+1. Clone the repository on the server and create the production `.env`:
+
+   ```bash
+   cp .env.prod.example .env
+   ```
+
+   Edit `.env`: set a new `DJANGO_SECRET_KEY`, your hostname in
+   `DJANGO_ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` (with `https://`) and
+   `SITE_ADDRESS`, the `POSTGRES_*` values and `OPENAI_API_KEY`.
+
+2. Build and start the stack:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   ```
+
+3. Create the tables and the admin account (migrations are intentionally not
+   run automatically at start):
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec web python manage.py migrate
+   docker compose -f docker-compose.prod.yml exec web python manage.py createsuperuser
+   ```
+
+4. Check it works:
+   - `https://<hostname>/agenda/healthz/` returns `ok`.
+   - `https://<hostname>/admin/`: log in and create a regular user.
+   - `https://<hostname>/`: log in as that user and chat with Ms. B.
+
+5. Useful commands:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml logs -f web
+   docker compose -f docker-compose.prod.yml down
+   ```
+
+### Notes
+
+- **HTTPS is required for login to work** when `DJANGO_SECURE=True` (secure
+  cookies). For plain HTTP set `DJANGO_SECURE=False` and `SITE_ADDRESS=:80`.
+- **Static files** are collected at image build time and served by WhiteNoise,
+  so the admin keeps its styling with `DEBUG` off.
+- **Ms. B in production** uses the hosted API configured by `OPENAI_*`.
+  `CHAT_EXTRA_BODY` stays empty because OpenAI rejects Qwen-specific fields.
+  If a model requires `max_completion_tokens`, set `CHAT_MAX_TOKENS_PARAM`.
+- **Database reachability** is configured outside the app: the server must be
+  able to reach `POSTGRES_HOST:POSTGRES_PORT`. With RDS, use
+  `POSTGRES_SSLMODE=require`.
+- **Cleanup:** stopping the containers does not stop cloud costs. Remove the
+  resources you created (instance, public IP, database) when you are done and
+  revoke the OpenAI key if it was only for a demo.
 
 ## License
 

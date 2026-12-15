@@ -1,0 +1,14 @@
+.git
+.gitignore
+.aider*
+.venv
+venv
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+**/db.sqlite3
+bara/staticfiles
+Dockerfile
+docker-compose*.yml
+README.md

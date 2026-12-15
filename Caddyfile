@@ -1,0 +1,7 @@
+# Caddy gets and renews a Let's Encrypt certificate for SITE_ADDRESS
+# automatically and redirects HTTP to HTTPS. It sends X-Forwarded-Proto to
+# Django, which DJANGO_SECURE relies on.
+{$SITE_ADDRESS} {
+	encode gzip zstd
+	reverse_proxy web:8000
+}

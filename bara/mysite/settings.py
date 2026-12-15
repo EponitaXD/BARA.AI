@@ -10,9 +10,11 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import json
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -22,16 +24,42 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR.parent / '.env')
 
 
+def env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def env_list(name):
+    return [
+        item.strip()
+        for item in os.environ.get(name, '').split(',')
+        if item.strip()
+    ]
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-cg)0rqx4u1o@&!*$0lt*gs&or33vrp9dc)&^73=w8nua(uc-t^'
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# DEBUG is off unless DJANGO_DEBUG is set (see .env.example).
+DEBUG = env_bool('DJANGO_DEBUG', False)
 
-ALLOWED_HOSTS = []
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-dev-only-key'
+    else:
+        raise ImproperlyConfigured(
+            'Set DJANGO_SECRET_KEY (or DJANGO_DEBUG=True for local '
+            'development).'
+        )
+
+# localhost is always allowed so container health checks work.
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS') + ['localhost', '127.0.0.1']
+CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS')
 
 
 # Application definition
@@ -55,6 +83,11 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+if not DEBUG:
+    # Serve the collected static files (including the admin's) from the app.
+    # In development, runserver serves them itself.
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 ROOT_URLCONF = 'mysite.urls'
 
@@ -81,10 +114,22 @@ WSGI_APPLICATION = 'mysite.wsgi.application'
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('POSTGRES_DB', 'bara'),
+        'USER': os.environ.get('POSTGRES_USER', 'bara'),
+        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+        'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
+        'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+        # Reuse connections between requests, checking they are still alive.
+        'CONN_MAX_AGE': 60,
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {},
     }
 }
+
+# Set to "require" to force TLS (recommended for RDS).
+if os.environ.get('POSTGRES_SSLMODE'):
+    DATABASES['default']['OPTIONS']['sslmode'] = os.environ['POSTGRES_SSLMODE']
 
 
 # Password validation
@@ -122,6 +167,17 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# `collectstatic` gathers all static files here; WhiteNoise serves them.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 
 # Authentication
@@ -142,9 +198,48 @@ MAILERS = {
 }
 
 
+# HTTPS / security
+# Enable DJANGO_SECURE when the app is served over HTTPS behind a reverse
+# proxy that sets X-Forwarded-Proto (Caddy does).
+
+if env_bool('DJANGO_SECURE', False):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    # Let container health checks reach the app over plain HTTP.
+    SECURE_REDIRECT_EXEMPT = [r'^agenda/healthz/$']
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '3600'))
+
+
+# Logging
+# Everything goes to stdout/stderr so `docker compose logs` shows it.
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler'},
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': os.environ.get('LOG_LEVEL', 'INFO'),
+    },
+    'loggers': {
+        # Only server errors (tracebacks), not every 404.
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+    },
+}
+
+
 # Chat assistant (Ms. B)
-# Runs against a local OpenAI-compatible server (transformers serve, vLLM,
-# llama.cpp, Ollama...) serving Qwen/Qwen3.5-0.8B. The API key is optional.
+# Talks to any OpenAI-compatible server: a local one (transformers serve,
+# vLLM, llama.cpp, Ollama...) in development, or a hosted API such as OpenAI
+# in production. The API key is optional for local servers.
 
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'Qwen/Qwen3.5-0.8B')
@@ -152,5 +247,18 @@ OPENAI_BASE_URL = os.environ.get('OPENAI_BASE_URL', 'http://localhost:8001/v1')
 # Per model call, in seconds. Generous because a CPU-only laptop is slow.
 CHAT_TIMEOUT_SECONDS = int(os.environ.get('CHAT_TIMEOUT_SECONDS', '600'))
 CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '512'))
+# Name of the token-limit field in the request body. Some newer OpenAI models
+# require "max_completion_tokens" instead of "max_tokens".
+CHAT_MAX_TOKENS_PARAM = os.environ.get('CHAT_MAX_TOKENS_PARAM', 'max_tokens')
+# Extra JSON fields merged into every request body. Hosted APIs reject unknown
+# fields, so this is empty by default. For a local Qwen3 server use:
+# {"chat_template_kwargs": {"enable_thinking": false}}
+_chat_extra_body = os.environ.get('CHAT_EXTRA_BODY', '').strip()
+try:
+    CHAT_EXTRA_BODY = json.loads(_chat_extra_body) if _chat_extra_body else {}
+except ValueError:
+    raise ImproperlyConfigured('CHAT_EXTRA_BODY must be valid JSON.')
+if not isinstance(CHAT_EXTRA_BODY, dict):
+    raise ImproperlyConfigured('CHAT_EXTRA_BODY must be a JSON object.')
 # Maximum number of model calls per chat message in the agent loop.
 AGENT_MAX_STEPS = int(os.environ.get('AGENT_MAX_STEPS', '6'))

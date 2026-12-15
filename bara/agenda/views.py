@@ -3,11 +3,11 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from django.contrib.auth.decorators import login_required
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from . import agent as agent_service
 from .chat import ChatError
@@ -188,3 +188,9 @@ def chat_clear(request):
 @login_required
 def account(request):
     return render(request, "agenda/account.html")
+
+
+@require_safe
+def healthz(request):
+    """Public liveness check for Docker and uptime monitors (no database)."""
+    return HttpResponse("ok", content_type="text/plain")

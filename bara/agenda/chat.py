@@ -54,9 +54,9 @@ def complete(messages, tools=None):
     payload = {
         "model": settings.OPENAI_MODEL,
         "messages": messages,
-        "max_tokens": settings.CHAT_MAX_TOKENS,
-        # Disable Qwen3's reasoning phase for fast, direct replies.
-        "chat_template_kwargs": {"enable_thinking": False},
+        settings.CHAT_MAX_TOKENS_PARAM: settings.CHAT_MAX_TOKENS,
+        # Provider-specific fields, e.g. Qwen3's chat_template_kwargs.
+        **settings.CHAT_EXTRA_BODY,
     }
     if tools:
         payload["tools"] = tools
@@ -93,6 +93,11 @@ def complete(messages, tools=None):
         if status == 404:
             raise ChatError(
                 "Ms. B's model or endpoint was not found. "
+                "Please check the configuration."
+            )
+        if status == 400:
+            raise ChatError(
+                "Ms. B's model server rejected the request. "
                 "Please check the configuration."
             )
         raise ChatError("Ms. B could not be reached. Please try again.")
