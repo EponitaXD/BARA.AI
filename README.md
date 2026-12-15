@@ -135,10 +135,12 @@ Run everything from the repository root.
    ```
 
    Then start a local PostgreSQL. Docker is the easiest way; the container
-   uses the `POSTGRES_*` values from `.env`:
+   uses the `POSTGRES_*` values from `.env`. `--wait` makes the command
+   return only once the database accepts connections (the first start takes a
+   few seconds), so the next step doesn't fail with "Connection refused":
 
    ```bash
-   docker compose up -d db
+   docker compose up -d --wait db
    ```
 
 3. Create the tables, create an admin account and start the web app:
