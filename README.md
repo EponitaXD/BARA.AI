@@ -1,2 +1,541 @@
 # BARA.AI
-Behavioral Assistant for Routines and Bookings
+
+**Behavioral Assistant for Routines and Bookings**
+
+BARA.AI is a Django web application with a weekly agenda (Sunday to Saturday)
+and a built-in chat assistant called **Ms. B**. Users can manage their events
+through the regular UI (modal forms) or simply by talking to Ms. B, which is
+backed by a **local, OpenAI-compatible LLM server** (by default
+`Qwen/Qwen3.5-0.8B`) and can create, find, edit, reschedule and delete events
+through tool calling.
+
+## Table of contents
+
+1. [Features](#features)
+2. [Tech stack](#tech-stack)
+3. [Project layout](#project-layout)
+4. [Getting started](#getting-started)
+5. [Configuration](#configuration)
+6. [Django architecture in detail](#django-architecture-in-detail)
+7. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
+8. [Testing](#testing)
+
+## Features
+
+- Sign up, log in, log out and an account page.
+- Weekly agenda view (weeks start on Sunday) with previous / next / today
+  navigation.
+- Create, edit and delete events (title, date, start time, end time,
+  description) through a modal form.
+- Every user only ever sees and touches their own events.
+- Chat panel with Ms. B, an assistant that can manage the agenda using natural
+  language ("move my dentist appointment to Friday at 10").
+- Chat history kept in the user's session, with a "clear" action.
+- Runs fully locally: no cloud API is required for the assistant.
+
+## Tech stack
+
+- **Python / Django 6.1.4**, SQLite database.
+- **requests** for talking to the model server.
+- **python-dotenv** for loading settings from a `.env` file.
+- **Bootstrap** styling (forms use the `form-control` class, the chat uses
+  Bootstrap spinners) plus a small vanilla JavaScript file for the chat panel.
+- **Hugging Face `transformers`** (`transformers serve`) and **torch** as the
+  default local OpenAI-compatible model server. Any other compatible server
+  (vLLM, llama.cpp, Ollama...) works by changing settings only.
+- **flake8** for linting.
+
+## Project layout
+
+```
+.
+├── README.md
+├── LICENSE
+├── requirements.txt              # Pinned Python dependencies
+├── .env.example                  # Template for the .env file
+├── .env                          # Local overrides (never committed)
+├── .gitignore
+└── bara/
+    ├── manage.py                 # Django entry point
+    ├── db.sqlite3                # SQLite database (created by migrate)
+    ├── mysite/                   # Django project package (configuration)
+    │   ├── __init__.py
+    │   ├── settings.py
+    │   ├── urls.py
+    │   ├── wsgi.py
+    │   └── asgi.py
+    └── agenda/                   # The single Django app
+        ├── __init__.py
+        ├── admin.py
+        ├── apps.py
+        ├── models.py
+        ├── forms.py
+        ├── views.py
+        ├── urls.py
+        ├── chat.py               # LLM transport layer
+        ├── agent.py              # LLM agent loop + tools
+        ├── tests.py
+        ├── migrations/
+        │   ├── 0001_initial.py
+        │   └── 0002_event_title.py
+        ├── management/
+        │   └── commands/
+        │       └── runmodel.py   # `manage.py runmodel`
+        ├── static/agenda/
+        │   ├── css/style.css     # Application styles
+        │   └── js/chat.js        # Chat panel front end
+        └── templates/
+            ├── agenda/
+            │   ├── base.html           # Base layout
+            │   ├── week.html           # Weekly agenda page
+            │   ├── _chat.html          # Ms. B chat panel (partial)
+            │   ├── _form_fields.html   # Shared form fields (partial)
+            │   └── account.html        # Account page
+            └── registration/
+                ├── login.html
+                └── signup.html
+```
+
+## Getting started
+
+Run everything from the repository root.
+
+1. (Recommended) create and activate a virtual environment, then install the
+   pinned dependencies from `requirements.txt`:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+   The file includes Django, `requests` and `python-dotenv` for the web app,
+   plus `transformers[serving]` and `torch`, which provide the
+   `transformers serve` command used for the local model. Those are large
+   downloads. It also lists development tools such as `flake8` and
+   `aider-chat`, which the app does not need at runtime.
+
+2. Optionally create your `.env` file from the provided template (see
+   [Configuration](#configuration)). The defaults already work for a local
+   setup, so this step is only needed to override them:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Create the database and start the web app:
+
+   ```bash
+   python bara/manage.py migrate
+   python bara/manage.py runserver
+   ```
+
+4. In a **separate terminal**, start the local model server used by Ms. B:
+
+   ```bash
+   python bara/manage.py runmodel
+   ```
+
+5. Open http://localhost:8000/, sign up and start planning.
+
+The agenda works without the model server; only the chat panel needs it. If
+the model server is down, Ms. B answers with a friendly error message.
+
+## Configuration
+
+All settings live in `bara/mysite/settings.py`. Overrides are read from
+environment variables, which can be provided through a `.env` file in the
+repository root (loaded with `python-dotenv`). `.env.example` is a
+ready-to-copy template containing every variable below with its default value.
+The real `.env` file must never be committed.
+
+| Variable                | Default                       | Description                                                         |
+|-------------------------|-------------------------------|---------------------------------------------------------------------|
+| `OPENAI_API_KEY`        | *(empty)*                     | Optional. Only sent as a `Bearer` token if set (local servers don't need it). |
+| `OPENAI_MODEL`          | `Qwen/Qwen3.5-0.8B`           | Model name sent to the server and served by `runmodel`.             |
+| `OPENAI_BASE_URL`       | `http://localhost:8001/v1`    | Base URL of the OpenAI-compatible server. `runmodel` takes its port from here. |
+| `CHAT_TIMEOUT_SECONDS`  | `600`                         | Timeout per model call (generous because CPU-only machines are slow). |
+| `CHAT_MAX_TOKENS`       | `512`                         | `max_tokens` for each model call.                                   |
+| `AGENT_MAX_STEPS`       | `6`                           | Maximum number of model calls per chat message in the agent loop.   |
+
+Other relevant settings: `TIME_ZONE = 'UTC'`, `USE_TZ = True`,
+`LOGIN_URL = 'login'`, `LOGIN_REDIRECT_URL = 'index'`,
+`LOGOUT_REDIRECT_URL = 'login'`.
+
+> `SECRET_KEY` is hard-coded and `DEBUG = True`, and `ALLOWED_HOSTS` is empty:
+> this is a development configuration. Change all three before any real
+> deployment.
+
+## Django architecture in detail
+
+The project follows the standard Django split: a **project package**
+(`mysite`) holding configuration and one **app** (`agenda`) holding all the
+domain logic.
+
+### `bara/manage.py`
+
+Standard Django command-line utility (`migrate`, `runserver`, `test`, plus the
+custom `runmodel` command). It sets `DJANGO_SETTINGS_MODULE` to
+`mysite.settings`.
+
+### Project package: `bara/mysite/`
+
+| File          | Description                                                                                       |
+|---------------|---------------------------------------------------------------------------------------------------|
+| `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware, template engine (app directories), SQLite database, password validators, auth redirects, the `MAILERS` console email backend and the Ms. B / LLM settings. Loads `.env` from the repository root. |
+| `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); exposes the `agenda` app URLs.            |
+| `wsgi.py`     | WSGI entry point (`WSGI_APPLICATION = 'mysite.wsgi.application'`).                                |
+| `asgi.py`     | ASGI entry point.                                                                                 |
+
+### App: `bara/agenda/`
+
+#### Data model: `models.py`
+
+`Event` is the only model:
+
+| Field         | Type                               | Notes                                          |
+|---------------|------------------------------------|------------------------------------------------|
+| `user`        | `ForeignKey(AUTH_USER_MODEL)`      | `CASCADE`, `related_name="events"`             |
+| `title`       | `CharField(max_length=120)`        | Added in migration `0002_event_title`          |
+| `date`        | `DateField`                        |                                                |
+| `start_time`  | `TimeField`                        |                                                |
+| `end_time`    | `TimeField`                        |                                                |
+| `description` | `TextField`                        | Required in forms                              |
+
+`Meta` orders events by `date, start_time, end_time` and adds an index on
+`(user, date)`, which matches the main query (a user's events in a week).
+`__str__` renders `Title (date HH:MM-HH:MM)`.
+
+#### Migrations: `migrations/`
+
+- `0001_initial.py`: creates the `Event` table and the `(user, date)` index.
+- `0002_event_title.py`: adds the `title` field. Existing rows get the value
+  `"Untitled"` (the default is only used for the migration).
+
+#### Forms: `forms.py`
+
+- `BootstrapFormMixin`: adds the Bootstrap `form-control` CSS class to every
+  field widget.
+- `LoginForm`: `AuthenticationForm` with Bootstrap styling.
+- `SignUpForm`: `UserCreationForm` plus a required `email` field
+  (`username`, `email` + passwords). `clean_email` rejects duplicate emails,
+  case-insensitively.
+- `EventForm`: `ModelForm` for `Event` with the fields `title`, `date`,
+  `start_time`, `end_time`, `description`, using HTML5 `date` / `time` inputs.
+  Its `clean()` makes sure the end time is after the start time ("End time
+  must be after the start time.").
+
+`EventForm` is the single source of validation for events: it is used by the
+HTML views **and** by the LLM tools (see below), so the assistant can never
+store data the UI would reject.
+
+#### Views: `views.py`
+
+| View            | Method(s)   | Description                                                                 |
+|-----------------|-------------|-----------------------------------------------------------------------------|
+| `agenda_week`   | GET         | Renders the week containing the given date (or today). Invalid dates, or dates that overflow when computing neighbouring weeks, return 404. |
+| `event_create`  | POST        | Validates `EventForm`, saves the event for `request.user` and redirects to that event's week. On errors it re-renders the week with the modal open. |
+| `event_update`  | POST        | Same, for an existing event of the current user (`get_object_or_404` with `user=request.user`). Re-opens the modal in *edit mode* on errors. |
+| `event_delete`  | POST        | Deletes one of the user's events and redirects to its week.                |
+| `chat_send`     | POST (JSON) | Chat endpoint: validates the message, runs the agent, stores history and returns JSON. |
+| `chat_clear`    | POST        | Clears the chat history stored in the session.                             |
+| `signup`        | GET / POST  | Registration; logs the new user in and redirects to the agenda. Authenticated users are redirected away. |
+| `account`       | GET         | Account details page.                                                      |
+
+Helpers:
+
+- `_week_start(day)`: returns the **Sunday** that starts the week of `day`
+  (`day - ((weekday + 1) % 7)` days).
+- `_week_url(day)`: reverse of the `agenda_week` route for a date.
+- `_render_week(...)`: shared renderer used by the week, create and update
+  views. It loads the user's events for the week, groups them by day, builds
+  the 7 day cells (flagging today), computes previous / next / today links,
+  chooses the default date for the "new event" form (today if it is inside the
+  displayed week, otherwise the first day of the week), and passes the chat
+  history from the session to the template. Template context: `week_start`,
+  `week_end`, `days`, `prev_url`, `next_url`, `today_url`, `default_date`,
+  `form`, `show_modal`, `editing_event`, `chat_history`, `chat_max_length`.
+
+All views except `signup` require login (`@login_required`), and all mutating
+views are restricted to POST (`@require_POST`).
+
+Constants: `CHAT_SESSION_KEY = "chat_history"`, `CHAT_HISTORY_LIMIT = 20`,
+`CHAT_MAX_MESSAGE_LENGTH = 2000`.
+
+#### URLs: `urls.py`
+
+| Path                                   | View / name                         |
+|----------------------------------------|-------------------------------------|
+| `/`                                    | `agenda_week` (`index`)             |
+| `/week/<year>/<month>/<day>/`          | `agenda_week` (`agenda_week`)       |
+| `/events/new/`                         | `event_create`                      |
+| `/events/<pk>/edit/`                   | `event_update`                      |
+| `/events/<pk>/delete/`                 | `event_delete`                      |
+| `/chat/send/`                          | `chat_send`                         |
+| `/chat/clear/`                         | `chat_clear`                        |
+| `/login/`                              | Django `LoginView` with `LoginForm`, redirecting authenticated users |
+| `/logout/`                             | Django `LogoutView` (POST)          |
+| `/signup/`                             | `signup`                            |
+| `/account/`                            | `account`                           |
+
+#### Templates
+
+| Template                              | Purpose                                                    |
+|---------------------------------------|------------------------------------------------------------|
+| `agenda/base.html`                    | Base layout shared by the pages.                           |
+| `agenda/week.html`                    | The weekly agenda, the event modal (create / edit / delete) and the Ms. B chat panel. |
+| `agenda/_chat.html`                   | Chat panel partial (included by the week page).            |
+| `agenda/_form_fields.html`            | Reusable form-field rendering partial.                     |
+| `agenda/account.html`                 | Account page.                                              |
+| `registration/login.html`, `signup.html` | Authentication pages.                                   |
+
+#### Static files
+
+- `static/agenda/css/style.css`: application styles.
+- `static/agenda/js/chat.js`: front end of the chat panel. It looks up the
+  elements `agendaLayout`, `chatPanel`, `chatToggle`, `chatClose`,
+  `chatClear`, `chatMessages`, `chatForm`, `chatInput` and `chatSend`, and
+  reads the send URL, clear URL, CSRF token (`data-send-url`,
+  `data-clear-url`, `data-csrf` on the panel) and greeting
+  (`data-greeting` on the message list) from the markup. It:
+  - opens / closes the panel and remembers that choice in `localStorage`
+    (separately for wide and small screens; the panel is open by default on
+    screens of at least 992px),
+  - appends user and assistant bubbles, shows a spinner while Ms. B is
+    thinking, shows errors in the bubble, disables the controls while a
+    request is in flight, and scrolls to the latest message,
+  - sends on Enter (Shift+Enter inserts a new line),
+  - **reloads the page when the response has `events_changed: true`**, so the
+    agenda shows the new state,
+  - calls the clear endpoint and restores the greeting on "clear".
+
+#### Admin and app config
+
+- `admin.py`: registers `Event` with `EventAdmin` (list columns: title, date,
+  start, end, user; filter by date; search by title, description and
+  username).
+- `apps.py`: `AgendaConfig`.
+
+#### Chat transport: `chat.py`
+
+Everything provider-specific lives here (see the next section).
+
+#### Agent: `agent.py`
+
+The tool-calling loop and the agenda tools (see the next section).
+
+#### Management command: `management/commands/runmodel.py`
+
+`python bara/manage.py runmodel` serves the configured chat model
+(`OPENAI_MODEL`) through a local OpenAI-compatible server. It builds and
+`exec`s this command:
+
+```
+transformers serve <OPENAI_MODEL> --port <port> --reasoning off
+```
+
+The port is taken from `OPENAI_BASE_URL` (falling back to `8001` when the URL
+has none). If the `transformers` executable is not on the `PATH`, the command
+fails with a hint to run `pip install -r requirements.txt`. Run it in a
+separate terminal.
+
+## The LLM agent (Ms. B)
+
+The assistant is implemented as a small, self-contained **tool-calling agent**
+without any agent framework. It is split into two layers:
+
+```
+ Browser (chat.js)
+      │  POST /chat/send/  {"message": "..."}
+      ▼
+ views.chat_send ── validates input, loads history from the session
+      │
+      ▼
+ agent.run_agent(user, history)      ← the loop, the tools, the safety rules
+      │
+      ▼
+ chat.complete(messages, tools)      ← one HTTP call to /chat/completions
+      │
+      ▼
+ Local OpenAI-compatible server (transformers serve / vLLM / ...)
+```
+
+### 1. Transport layer: `chat.py`
+
+- `complete(messages, tools=None)` sends one request to
+  `{OPENAI_BASE_URL}/chat/completions` and returns the assistant **message
+  dict** (which may contain `content` and/or `tool_calls`).
+  - The `Authorization` header is only added if `OPENAI_API_KEY` is set.
+  - The payload includes `model`, `messages`, `max_tokens`, optional `tools`,
+    and `chat_template_kwargs: {"enable_thinking": False}` to turn off
+    Qwen3's reasoning phase for fast replies.
+  - All failures are translated into `ChatError` with a **user-safe** message
+    (timeout, 401/403 bad key, 429 rate limit, 404 model not found, other HTTP
+    errors, connection refused = "local model is not running", malformed
+    payloads). Technical details go to the logs, not to the user.
+- `strip_thinking(text)` removes `<think>...</think>` sections, including the
+  case where only the closing tag is present or the block is never closed.
+- `get_reply(history)` is a plain, tool-less completion with a minimal system
+  prompt. The web app uses the agent instead; this helper is a simple
+  fallback.
+
+### 2. The agent: `agent.py`
+
+#### Tools
+
+The model is given five tools as OpenAI-style JSON schemas (`TOOL_SCHEMAS`),
+and each one maps to a Python function in the `TOOLS` registry:
+
+| Tool               | Arguments                                                        | What it does |
+|--------------------|------------------------------------------------------------------|--------------|
+| `create_event`     | `title`, `date`, `start_time` (required); `end_time`, `description` (optional) | Creates an event. If `end_time` is missing the event lasts **one hour** (refused if it would pass midnight, so the model asks the user). `description` defaults to the title. |
+| `find_events`      | `query`, `date`, `date_from`, `date_to` (all optional)           | Searches the user's events (case-insensitive match on title and description). Without date filters it returns events **from today onward**. Returns at most 10 events plus a `truncated` flag, each with its `event_id`. |
+| `delete_event`     | `event_id`                                                       | Deletes one event. |
+| `update_event`     | `event_id`, `title` and/or `description`                         | Changes only the given text fields. Date and times are deliberately **not** editable here. |
+| `reschedule_event` | `event_id`, `date`, `start_time`, `end_time` (any combination)   | Moves an event. If only `start_time` is given the event **keeps its duration** (refused if that would run past midnight). |
+
+Design rules shared by the tools:
+
+- **The model never chooses the user.** Every tool receives the authenticated
+  `user` from the view, and event lookups are always filtered by that user.
+  An `event_id` belonging to somebody else is reported exactly like a
+  non-existent id.
+- **Validation reuses `EventForm`.** `create_event` and, through
+  `_apply_update` (which merges the changes over the event's current data),
+  `update_event` and `reschedule_event` run through the same form as the UI,
+  so the end-after-start rule and field formats are enforced identically.
+- **Errors are data, not exceptions.** Tools return `{"ok": False, "error"}`
+  or `{"ok": False, "errors": {field: [...]}}`. These are fed back to the
+  model so it can fix its arguments or ask the user. Unexpected exceptions are
+  logged and turned into a generic "tool failed" result.
+- **The model must look before it acts.** The system prompt (and the
+  `find_events` description) tell it to call `find_events` before deleting,
+  updating or rescheduling, never to invent an `event_id`, to ask the user
+  when several events match, and to delete only when exactly one matched and
+  the user clearly asked for it.
+
+#### System prompt
+
+`_system_prompt()` is built on every request. It introduces Ms. B, includes
+**today's date and weekday** (so relative dates like "next Tuesday" can be
+converted to `YYYY-MM-DD`), explains the tools and the conventions (24-hour
+`HH:MM`, default one-hour duration, ask instead of guessing when date or start
+time is missing) and forbids claiming an action was done unless a tool
+reported success.
+
+#### The loop: `run_agent(user, history)`
+
+```
+messages = [system prompt] + history
+for step in range(AGENT_MAX_STEPS):
+    message = chat.complete(messages, tools=TOOL_SCHEMAS)
+    content = strip_thinking(message.content)
+    calls, text = _extract(message, content, step)
+
+    if no calls:
+        return the text as the final answer
+    append the assistant message (with its tool_calls) to messages
+    for each call:
+        run the tool (or skip it if it is an exact duplicate action)
+        append a {"role": "tool", ...} message with the JSON result
+return a summary of what was done (step cap reached)
+```
+
+Details:
+
+1. **History in, answer out.** The view passes the last 20 messages of the
+   conversation. The agent returns an `AgentResult(reply, events_changed)`.
+   `events_changed` is `True` when at least one create / delete / update /
+   reschedule succeeded, so the front end knows the agenda changed and
+   reloads.
+2. **Tool call extraction (`_extract`).** Native OpenAI `tool_calls` are used
+   first. Because small local models and some servers return tool calls as
+   plain text, there is a **fallback parser** for `<tool_call>...</tool_call>`
+   blocks containing either JSON (`{"name": ..., "arguments": ...}`) or the
+   Qwen XML style (`<function=name><parameter=key>value</parameter></function>`).
+   Tool-call markup is stripped from the visible text, including unclosed
+   blocks. At most 10 tool calls are executed per step.
+3. **Malformed calls don't crash anything.** Invalid JSON arguments, unparsable
+   blocks and unknown tool names produce an error result that is sent back to
+   the model so it can retry.
+4. **Duplicate protection.** For mutating tools, a `(tool name, canonical JSON
+   arguments)` key is remembered once it succeeded. If a looping model repeats
+   the exact same action, the call is answered with `skipped: true` and a note
+   instead of being executed again (no double-created or double-deleted
+   events).
+5. **Step cap.** `AGENT_MAX_STEPS` (default 6) bounds the number of model
+   calls per user message. When the cap is reached the agent returns a summary
+   such as `Done: Added Dentist on Tuesday 2026-12-22 from 15:00 to 16:00.`
+   or, if nothing was done, "I couldn't finish that. Please try rephrasing
+   your request."
+6. **Partial failures are still reported.** If the model server fails (or
+   returns an empty answer) *after* some actions already succeeded, the agent
+   returns the summary of those actions with `events_changed=True` rather than
+   an error, so the user knows what really happened. If nothing was done, the
+   `ChatError` propagates.
+
+#### The HTTP endpoint: `views.chat_send`
+
+1. Parses the JSON body and validates the message: must be a string, not
+   empty, and at most 2000 characters (otherwise HTTP 400 with a message).
+2. Loads the history from the session, appends the new user message and keeps
+   the last 20 entries.
+3. Calls `agent.run_agent(request.user, candidate)`. A `ChatError` becomes an
+   HTTP 502 JSON error, and **the user message is not stored** in that case.
+4. On success, stores only the **user message and the final assistant reply**
+   in the session (tool calls and tool results are not persisted), capped at
+   20 entries, and returns `{"reply": ..., "events_changed": ...}`.
+
+`chat_clear` simply removes the history from the session.
+
+### Adding a new tool
+
+1. Write `my_tool(user, arguments)` in `agent.py`. Return a dict with an `ok`
+   key and either result data or `error` / `errors`. Always scope queries by
+   `user`.
+2. Define its JSON schema (with the `_tool(...)` helper) and add it to
+   `TOOL_SCHEMAS`.
+3. Register it in `TOOLS`. If it changes the agenda, also add it to
+   `ACTION_LABELS` (and return a `summary`) so it is de-duplicated and counted
+   in `events_changed`.
+4. Mention it in `_system_prompt()` and add tests with `chat.complete` mocked.
+
+## Testing
+
+`bara/agenda/tests.py` mocks every model call, so the model server does not
+need to be running:
+
+```bash
+python bara/manage.py test agenda
+```
+
+Test classes:
+
+| Class                         | Covers                                                          |
+|-------------------------------|-----------------------------------------------------------------|
+| `SignUpTests`                 | Sign-up page, user creation + auto login, duplicate emails.     |
+| `LoginTests`                  | Login page, success redirect, failure errors.                   |
+| `AccountTests`                | Login required, account details, logout.                        |
+| `WeekViewTests`               | Login required, Sunday week start, per-user events, prev / next links, invalid dates. |
+| `EventCreateTests`            | Creating events, validation (end after start, title, description), login and POST-only. |
+| `EventEditDeleteTests`        | Updating and deleting, modal re-opened in edit mode, other users' events return 404, login and POST-only. |
+| `ChatViewTests`               | Chat endpoints: login, POST-only, payload validation, history storage / cap / clear, error handling. |
+| `ChatServiceTests`            | `chat.py`: request payload and headers, thinking-tag stripping, timeout, HTTP and malformed-response errors. |
+| `RunModelCommandTests`        | `runmodel` command line (model and port from settings).         |
+| `CreateEventToolTests`        | `create_event`: defaults, midnight rule, invalid arguments.     |
+| `AgentLoopTests`              | The loop: plain answers, native and text tool calls (JSON and XML), malformed / unknown calls, step cap, user isolation, partial failures. |
+| `FindEventsToolTests`         | `find_events`: date defaults, query, ranges, user scoping, result cap. |
+| `DeleteEventToolTests`        | `delete_event`: own vs. other users' events, invalid ids.       |
+| `UpdateEventToolTests`        | `update_event`: text-only changes, validation, user scoping.    |
+| `RescheduleEventToolTests`    | `reschedule_event`: duration kept, midnight rule, validation, user scoping. |
+| `AgentManageEventsLoopTests`  | End-to-end loops: find then reschedule, delete, edit, duplicate-call skipping, cross-user ids. |
+
+Lint with:
+
+```bash
+flake8 bara
+```
+
+## License
+
+See [LICENSE](LICENSE).
