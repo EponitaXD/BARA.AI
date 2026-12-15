@@ -26,7 +26,7 @@ EXPOSE 8000
 # above AGENT_MAX_STEPS x CHAT_TIMEOUT_SECONDS for typical settings.
 CMD ["gunicorn", "mysite.wsgi:application", \
      "--bind", "0.0.0.0:8000", \
-     "--workers", "2", \
+     "--workers", "1", \
      "--threads", "4", \
-     "--timeout", "400", \
+     "--timeout", "650", \
      "--access-logfile", "-"]
