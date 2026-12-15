@@ -238,6 +238,37 @@ When Ms. B changes your events, the page reloads to show them. Small local
 models can be slow and make mistakes, so give them a moment and rephrase if
 needed. Use *clear* in the chat panel to reset the conversation.
 
+### Using OpenAI instead of a local model (optional)
+
+Instead of running `runmodel`, Ms. B can use the OpenAI API (or any hosted
+OpenAI-compatible API). You need an OpenAI API key from a project that has
+credit. A ChatGPT subscription is separate from API billing and does not
+provide API credit. In `.env`, change **all** of these, not only the key:
+
+```
+OPENAI_API_KEY=<your key>
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_MODEL=gpt-4o-mini
+# Must be empty: OpenAI rejects the Qwen-only field from .env.example.
+CHAT_EXTRA_BODY=
+# A hosted API is fast, so a short timeout is enough.
+CHAT_TIMEOUT_SECONDS=60
+```
+
+Some newer OpenAI models (for example the gpt-5 and o-series) reject
+`max_tokens`. For those, also set `CHAT_MAX_TOKENS_PARAM=max_completion_tokens`.
+
+Then **restart `runserver`**: settings are only read at startup. You don't
+need `runmodel` in this mode.
+
+Real environment variables take precedence over `.env`. If you ever ran
+`export OPENAI_API_KEY=...` in your shell, that old key is used and the one in
+`.env` is ignored. Check with `printenv | grep OPENAI_API_KEY` and clear it with
+`unset OPENAI_API_KEY`.
+
+To go back to the local model, restore the values from `.env.example` and
+start `runmodel` again.
+
 ### 12. Run the tests and the linter (optional)
 
 The tests mock the model, so only PostgreSQL has to be running:
@@ -270,7 +301,11 @@ completely, run `docker compose down -v`.
 | `permission denied to create database` when running the tests | The database user needs the `CREATEDB` privilege. The Docker setup user already has it. |
 | Chat shows "Ms. B's model server is unreachable" | The model server is not running. Start `python bara/manage.py runmodel`, and check that `OPENAI_BASE_URL` points to its port (8001 by default). |
 | Chat shows "took too long to answer" | A CPU-only machine can be slow. Wait and retry, or raise `CHAT_TIMEOUT_SECONDS`. |
-| Chat shows "rejected the request" | The model server did not accept a request field. Check `CHAT_EXTRA_BODY` in `.env`: keep it for a local Qwen3 server and leave it empty for hosted APIs. |
+| Chat shows "rejected the request" | The model server did not accept a request field. Check `CHAT_EXTRA_BODY` in `.env`: keep it for a local Qwen3 server and leave it empty for hosted APIs. Newer OpenAI models may also need `CHAT_MAX_TOKENS_PARAM=max_completion_tokens`. |
+| Chat shows "API key was rejected" | The key is wrong, has stray spaces or quotes in `.env`, or a key exported in your shell overrides it (`printenv \| grep OPENAI_API_KEY`, then `unset OPENAI_API_KEY`). Restart `runserver` after changing it. |
+| Chat shows "model or endpoint was not found" | `OPENAI_MODEL` is misspelled, or your OpenAI project has no access to that model. Also check that `OPENAI_BASE_URL` ends in `/v1`. |
+| Chat shows "rate limited or out of quota" although you have balance | OpenAI also returns this for `insufficient_quota`. Prepaid credit can take a few minutes to apply, and the key's project may have a $0 budget limit. A ChatGPT subscription does not give API credit. The `runserver` log shows the provider's exact message. |
+| Chat error appears with a new key but nothing changes | Settings are read at startup: restart `runserver` after editing `.env`. To see what the app is using, run `python bara/manage.py shell -c "from django.conf import settings as s; print(s.OPENAI_BASE_URL, s.OPENAI_MODEL, s.CHAT_EXTRA_BODY, bool(s.OPENAI_API_KEY))"`. |
 | `The 'transformers' command was not found` | The virtual environment is not active, or `requirements.txt` was not installed. Activate it and run `pip install -r requirements.txt`. |
 | Cannot log in as a new user | Accounts are created in the admin at `/admin/`. Make sure you log in with the regular user at `/agenda/login/`. |
 
@@ -342,7 +377,9 @@ All settings live in `bara/mysite/settings.py`. Overrides are read from
 environment variables, which can be provided through a `.env` file in the
 repository root (loaded with `python-dotenv`). `.env.example` is a
 ready-to-copy template containing every variable below with its default value.
-The real `.env` file must never be committed.
+The real `.env` file must never be committed. Variables already set in the
+shell take precedence over `.env`, and settings are only read when the server
+starts, so restart `runserver` after changing them.
 
 | Variable                | Default                       | Description                                                         |
 |-------------------------|-------------------------------|---------------------------------------------------------------------|
