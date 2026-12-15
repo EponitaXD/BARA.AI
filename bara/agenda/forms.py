@@ -1,6 +1,5 @@
 from django import forms
-from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
-from django.contrib.auth.models import User
+from django.contrib.auth.forms import AuthenticationForm
 
 from .models import Event
 
@@ -17,22 +16,6 @@ class BootstrapFormMixin:
 
 class LoginForm(BootstrapFormMixin, AuthenticationForm):
     pass
-
-
-class SignUpForm(BootstrapFormMixin, UserCreationForm):
-    email = forms.EmailField(required=True)
-
-    class Meta(UserCreationForm.Meta):
-        model = User
-        fields = ("username", "email")
-
-    def clean_email(self):
-        email = self.cleaned_data["email"]
-        if User.objects.filter(email__iexact=email).exists():
-            raise forms.ValidationError(
-                "An account with this email already exists."
-            )
-        return email
 
 
 class EventForm(BootstrapFormMixin, forms.ModelForm):

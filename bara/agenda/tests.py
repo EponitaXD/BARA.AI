@@ -5,7 +5,7 @@ from unittest import mock
 import requests
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from . import agent, chat, views
@@ -14,40 +14,94 @@ from .chat import ChatError
 from .models import Event
 
 
-class SignUpTests(TestCase):
-    def test_signup_page_renders(self):
-        response = self.client.get(reverse("signup"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "BARA")
+class SignUpRemovedTests(TestCase):
+    def test_signup_url_is_gone(self):
+        with self.assertRaises(NoReverseMatch):
+            reverse("signup")
+        self.assertEqual(self.client.get("/agenda/signup/").status_code, 404)
 
-    def test_signup_creates_user_and_logs_in(self):
+    def test_login_page_has_no_signup_link(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Sign up")
+        self.assertNotContains(response, "Create an account")
+
+
+class AdminAccountManagementTests(TestCase):
+    password = "S0me-str0ng-pass!"
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            "root", "root@example.com", self.password
+        )
+        self.regular = User.objects.create_user(
+            "sam", "sam@example.com", self.password
+        )
+
+    def test_admin_can_create_user_who_can_log_in(self):
+        self.client.force_login(self.admin)
         response = self.client.post(
-            reverse("signup"),
+            reverse("admin:auth_user_add"),
             {
-                "username": "alice",
-                "email": "alice@example.com",
-                "password1": "S0me-str0ng-pass!",
-                "password2": "S0me-str0ng-pass!",
+                "username": "newbie",
+                "usable_password": "true",
+                "password1": self.password,
+                "password2": self.password,
             },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(User.objects.filter(username="newbie").exists())
+
+        self.client.logout()
+        response = self.client.post(
+            reverse("login"),
+            {"username": "newbie", "password": self.password},
         )
         self.assertRedirects(response, reverse("index"))
-        self.assertTrue(User.objects.filter(username="alice").exists())
-        self.assertIn("_auth_user_id", self.client.session)
 
-    def test_signup_rejects_duplicate_email(self):
-        User.objects.create_user("bob", "bob@example.com", "pass12345!")
+    def test_admin_can_delete_user_and_their_events(self):
+        Event.objects.create(
+            user=self.regular,
+            title="Dentist",
+            date=date(2026, 12, 22),
+            start_time=time(15, 0),
+            end_time=time(16, 0),
+            description="Check-up",
+        )
+        self.client.force_login(self.admin)
         response = self.client.post(
-            reverse("signup"),
-            {
-                "username": "bob2",
-                "email": "BOB@example.com",
-                "password1": "S0me-str0ng-pass!",
-                "password2": "S0me-str0ng-pass!",
-            },
+            reverse("admin:auth_user_delete", args=[self.regular.pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(User.objects.filter(pk=self.regular.pk).exists())
+        self.assertFalse(Event.objects.exists())
+
+        self.client.logout()
+        response = self.client.post(
+            reverse("login"),
+            {"username": "sam", "password": self.password},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "already exists")
-        self.assertFalse(User.objects.filter(username="bob2").exists())
+        self.assertTrue(response.context["form"].errors)
+
+    def test_regular_user_cannot_use_the_admin(self):
+        self.client.force_login(self.regular)
+        response = self.client.get(reverse("admin:index"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response["Location"])
+
+        response = self.client.post(
+            reverse("admin:auth_user_add"),
+            {
+                "username": "intruder",
+                "usable_password": "true",
+                "password1": self.password,
+                "password2": self.password,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(User.objects.filter(username="intruder").exists())
 
 
 class LoginTests(TestCase):

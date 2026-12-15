@@ -16,13 +16,15 @@ through tool calling.
 3. [Project layout](#project-layout)
 4. [Getting started](#getting-started)
 5. [Configuration](#configuration)
-6. [Django architecture in detail](#django-architecture-in-detail)
-7. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
-8. [Testing](#testing)
+6. [Account management](#account-management)
+7. [Django architecture in detail](#django-architecture-in-detail)
+8. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
+9. [Testing](#testing)
 
 ## Features
 
-- Sign up, log in, log out and an account page.
+- Log in, log out and an account page. There is no public sign-up: accounts
+  are created and deleted by an admin in the Django admin.
 - Weekly agenda view (weeks start on Sunday) with previous / next / today
   navigation.
 - Create, edit and delete events (title, date, start time, end time,
@@ -92,8 +94,7 @@ through tool calling.
             │   ├── _form_fields.html   # Shared form fields (partial)
             │   └── account.html        # Account page
             └── registration/
-                ├── login.html
-                └── signup.html
+                └── login.html
 ```
 
 ## Getting started
@@ -123,10 +124,11 @@ Run everything from the repository root.
    cp .env.example .env
    ```
 
-3. Create the database and start the web app:
+3. Create the database, create an admin account and start the web app:
 
    ```bash
    python bara/manage.py migrate
+   python bara/manage.py createsuperuser
    python bara/manage.py runserver
    ```
 
@@ -136,7 +138,10 @@ Run everything from the repository root.
    python bara/manage.py runmodel
    ```
 
-5. Open http://localhost:8000/, sign up and start planning.
+5. Open http://localhost:8000/admin/, log in with the admin account and
+   create a regular user (see [Account management](#account-management)).
+   Then open http://localhost:8000/agenda/, log in with that user and start
+   planning.
 
 The agenda works without the model server; only the chat panel needs it. If
 the model server is down, Ms. B answers with a friendly error message.
@@ -166,6 +171,22 @@ Other relevant settings: `TIME_ZONE = 'UTC'`, `USE_TZ = True`,
 > this is a development configuration. Change all three before any real
 > deployment.
 
+## Account management
+
+There is no public registration page. Accounts are managed by an admin with
+the built-in Django admin at `/admin/`:
+
+- **Create an account:** log in to `/admin/` with a superuser (created with
+  `python bara/manage.py createsuperuser`), open *Users* → *Add user*, and
+  choose a username and a password.
+- **Delete an account:** open the user in *Users* and delete it.
+  **Deleting a user also deletes all of their events** (`CASCADE`).
+- **Reset a password:** change it from the user's page in the admin. There is
+  no self-service password reset.
+
+Regular users (no staff flag) log in at `/agenda/login/` with their username
+and password. They cannot access `/admin/`.
+
 ## Django architecture in detail
 
 The project follows the standard Django split: a **project package**
@@ -183,7 +204,7 @@ custom `runmodel` command). It sets `DJANGO_SETTINGS_MODULE` to
 | File          | Description                                                                                       |
 |---------------|---------------------------------------------------------------------------------------------------|
 | `settings.py` | Installed apps (`agenda` plus the Django contrib apps), middleware, template engine (app directories), SQLite database, password validators, auth redirects, the `MAILERS` console email backend and the Ms. B / LLM settings. Loads `.env` from the repository root. |
-| `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); exposes the `agenda` app URLs.            |
+| `urls.py`     | Root URL configuration (`ROOT_URLCONF = 'mysite.urls'`); mounts the `agenda` app under `/agenda/` and the Django admin under `/admin/`. |
 | `wsgi.py`     | WSGI entry point (`WSGI_APPLICATION = 'mysite.wsgi.application'`).                                |
 | `asgi.py`     | ASGI entry point.                                                                                 |
 
@@ -217,9 +238,6 @@ custom `runmodel` command). It sets `DJANGO_SETTINGS_MODULE` to
 - `BootstrapFormMixin`: adds the Bootstrap `form-control` CSS class to every
   field widget.
 - `LoginForm`: `AuthenticationForm` with Bootstrap styling.
-- `SignUpForm`: `UserCreationForm` plus a required `email` field
-  (`username`, `email` + passwords). `clean_email` rejects duplicate emails,
-  case-insensitively.
 - `EventForm`: `ModelForm` for `Event` with the fields `title`, `date`,
   `start_time`, `end_time`, `description`, using HTML5 `date` / `time` inputs.
   Its `clean()` makes sure the end time is after the start time ("End time
@@ -239,7 +257,6 @@ store data the UI would reject.
 | `event_delete`  | POST        | Deletes one of the user's events and redirects to its week.                |
 | `chat_send`     | POST (JSON) | Chat endpoint: validates the message, runs the agent, stores history and returns JSON. |
 | `chat_clear`    | POST        | Clears the chat history stored in the session.                             |
-| `signup`        | GET / POST  | Registration; logs the new user in and redirects to the agenda. Authenticated users are redirected away. |
 | `account`       | GET         | Account details page.                                                      |
 
 Helpers:
@@ -256,13 +273,16 @@ Helpers:
   `week_end`, `days`, `prev_url`, `next_url`, `today_url`, `default_date`,
   `form`, `show_modal`, `editing_event`, `chat_history`, `chat_max_length`.
 
-All views except `signup` require login (`@login_required`), and all mutating
-views are restricted to POST (`@require_POST`).
+All views require login (`@login_required`), and all mutating views are
+restricted to POST (`@require_POST`).
 
 Constants: `CHAT_SESSION_KEY = "chat_history"`, `CHAT_HISTORY_LIMIT = 20`,
 `CHAT_MAX_MESSAGE_LENGTH = 2000`.
 
 #### URLs: `urls.py`
+
+These paths are relative to the `/agenda/` prefix set in `mysite/urls.py`
+(for example, the agenda is at `/agenda/`).
 
 | Path                                   | View / name                         |
 |----------------------------------------|-------------------------------------|
@@ -275,7 +295,6 @@ Constants: `CHAT_SESSION_KEY = "chat_history"`, `CHAT_HISTORY_LIMIT = 20`,
 | `/chat/clear/`                         | `chat_clear`                        |
 | `/login/`                              | Django `LoginView` with `LoginForm`, redirecting authenticated users |
 | `/logout/`                             | Django `LogoutView` (POST)          |
-| `/signup/`                             | `signup`                            |
 | `/account/`                            | `account`                           |
 
 #### Templates
@@ -287,7 +306,7 @@ Constants: `CHAT_SESSION_KEY = "chat_history"`, `CHAT_HISTORY_LIMIT = 20`,
 | `agenda/_chat.html`                   | Chat panel partial (included by the week page).            |
 | `agenda/_form_fields.html`            | Reusable form-field rendering partial.                     |
 | `agenda/account.html`                 | Account page.                                              |
-| `registration/login.html`, `signup.html` | Authentication pages.                                   |
+| `registration/login.html`             | Login page.                                                |
 
 #### Static files
 
@@ -513,7 +532,8 @@ Test classes:
 
 | Class                         | Covers                                                          |
 |-------------------------------|-----------------------------------------------------------------|
-| `SignUpTests`                 | Sign-up page, user creation + auto login, duplicate emails.     |
+| `SignUpRemovedTests`          | Sign-up route is gone (404, no reverse), no sign-up link on the login page. |
+| `AdminAccountManagementTests` | Admin can create users (who can then log in) and delete users (their events are deleted too); regular users cannot use the admin. |
 | `LoginTests`                  | Login page, success redirect, failure errors.                   |
 | `AccountTests`                | Login required, account details, logout.                        |
 | `WeekViewTests`               | Login required, Sunday week start, per-user events, prev / next links, invalid dates. |

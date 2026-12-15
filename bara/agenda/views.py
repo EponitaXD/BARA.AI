@@ -2,7 +2,6 @@ import json
 from collections import defaultdict
 from datetime import date, timedelta
 
-from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -12,7 +11,7 @@ from django.views.decorators.http import require_POST
 
 from . import agent as agent_service
 from .chat import ChatError
-from .forms import EventForm, SignUpForm
+from .forms import EventForm
 from .models import Event
 
 CHAT_SESSION_KEY = "chat_history"
@@ -184,22 +183,6 @@ def chat_send(request):
 def chat_clear(request):
     request.session.pop(CHAT_SESSION_KEY, None)
     return JsonResponse({"ok": True})
-
-
-def signup(request):
-    if request.user.is_authenticated:
-        return redirect("index")
-
-    if request.method == "POST":
-        form = SignUpForm(request.POST)
-        if form.is_valid():
-            user = form.save()
-            login(request, user)
-            return redirect("index")
-    else:
-        form = SignUpForm()
-
-    return render(request, "registration/signup.html", {"form": form})
 
 
 @login_required
