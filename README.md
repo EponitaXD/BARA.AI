@@ -5,8 +5,9 @@
 BARA.AI is a Django web application with a weekly agenda (Sunday to Saturday)
 and a built-in chat assistant called **Ms. B**. Users can manage their events
 through the regular UI (modal forms) or simply by talking to Ms. B, which is
-backed by a **local, OpenAI-compatible LLM server** (by default
-`Qwen/Qwen3.5-0.8B`) and can create, find, edit, reschedule and delete events
+backed by any **OpenAI-compatible LLM server**: a local one in development
+(by default `Qwen/Qwen3.5-0.8B`) or a hosted API such as OpenAI in
+production. Ms. B can create, find, edit, reschedule and delete events
 through tool calling.
 
 ## Table of contents
@@ -14,13 +15,14 @@ through tool calling.
 1. [Features](#features)
 2. [Tech stack](#tech-stack)
 3. [Project layout](#project-layout)
-4. [Getting started](#getting-started)
-5. [Configuration](#configuration)
-6. [Account management](#account-management)
-7. [Django architecture in detail](#django-architecture-in-detail)
-8. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
-9. [Testing](#testing)
-10. [Deployment](#deployment)
+4. [Run it locally, step by step](#run-it-locally-step-by-step)
+5. [Getting started](#getting-started)
+6. [Configuration](#configuration)
+7. [Account management](#account-management)
+8. [Django architecture in detail](#django-architecture-in-detail)
+9. [The LLM agent (Ms. B)](#the-llm-agent-ms-b)
+10. [Testing](#testing)
+11. [Deployment](#deployment)
 
 ## Features
 
@@ -34,7 +36,8 @@ through tool calling.
 - Chat panel with Ms. B, an assistant that can manage the agenda using natural
   language ("move my dentist appointment to Friday at 10").
 - Chat history kept in the user's session, with a "clear" action.
-- Runs fully locally: no cloud API is required for the assistant.
+- Can run fully locally: no cloud API is required for the assistant in
+  development. In production it can use a hosted OpenAI-compatible API.
 
 ## Tech stack
 
@@ -105,9 +108,176 @@ through tool calling.
                 └── login.html
 ```
 
+## Run it locally, step by step
+
+This walkthrough takes you from a fresh clone to a working agenda with Ms. B.
+All commands are run from the repository root, on Linux or macOS (on Windows
+use WSL, or adapt the paths and the `source` line).
+
+### Prerequisites
+
+- **Python 3.12** and `venv`.
+- **Docker** with the Compose plugin, used for the local PostgreSQL database.
+  Any PostgreSQL 14+ you already have also works: point the `POSTGRES_*`
+  variables at it instead (see step 4).
+- **Git**.
+- Only for Ms. B with a local model: a few GB of free disk space and some
+  patience. `torch` and the model weights are large downloads, and a CPU-only
+  machine answers slowly. The agenda itself does not need any of this.
+
+### 1. Get the code
+
+```bash
+git clone <your-repository-url> BARA.AI
+cd BARA.AI
+```
+
+### 2. Create a virtual environment and install the dependencies
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+This installs Django, PostgreSQL support and flake8, plus `torch` and
+`transformers[serving]` for the local model. If you only want the agenda and
+will use a hosted model API instead, you can install the lighter
+`requirements-prod.txt`.
+
+### 3. Create your `.env` file
+
+```bash
+cp .env.example .env
+```
+
+The template already contains working local values: debug mode on, database
+credentials that match `docker-compose.yml`, and the local model settings. If
+you already have a `.env` from an earlier version, don't overwrite it: add the
+missing variables by hand (at least `DJANGO_DEBUG=True` and the `POSTGRES_*`
+lines), otherwise Django refuses to start with
+`Set DJANGO_SECRET_KEY (or DJANGO_DEBUG=True ...)`.
+
+Optional: set `DJANGO_TIME_ZONE` (for example `America/Bogota`) so "today"
+and "tomorrow" match your own time zone.
+
+### 4. Start PostgreSQL
+
+```bash
+docker compose up -d --wait db
+```
+
+`--wait` returns only when the database is ready to accept connections.
+Without it, the next step can fail on a fresh start with "Connection
+refused". Check that it is healthy with `docker compose ps`.
+
+If you use your own PostgreSQL instead, create the database and user, and put
+their details in the `POSTGRES_*` variables in `.env`.
+
+### 5. Create the tables
+
+```bash
+python bara/manage.py migrate
+```
+
+### 6. Create the admin account
+
+```bash
+python bara/manage.py createsuperuser
+```
+
+Choose a username and a password. The admin is only used to manage accounts:
+there is no public sign-up page.
+
+### 7. Start the web application
+
+```bash
+python bara/manage.py runserver
+```
+
+Leave this terminal running. The app is now at http://localhost:8000/.
+
+### 8. Create a regular user
+
+1. Open http://localhost:8000/admin/ and log in with the admin account.
+2. Go to *Users* → *Add user*, choose a username and password, and save.
+3. Log out of the admin (or use a private window).
+
+### 9. Log in and use the agenda
+
+1. Open http://localhost:8000/agenda/ and log in with the regular user.
+2. Use the previous / next / today buttons to move between weeks.
+3. Create an event with the add button (title, date, start and end time,
+   description). Click an existing event to edit or delete it.
+
+### 10. Start the model server for Ms. B (optional)
+
+Open a **second terminal** in the repository root, activate the virtual
+environment again, and run:
+
+```bash
+source .venv/bin/activate
+python bara/manage.py runmodel
+```
+
+The first run downloads the model (`Qwen/Qwen3.5-0.8B` by default), which can
+take several minutes. Wait until the server reports that it is listening on
+port 8001. The agenda keeps working while the model is not running; the chat
+just answers with a friendly error.
+
+### 11. Chat with Ms. B
+
+Open the chat panel in the agenda and try messages such as:
+
+- "Add a dentist appointment next Tuesday at 3pm."
+- "What do I have this week?"
+- "Move my dentist appointment to Friday at 10."
+- "Delete my dentist appointment."
+
+When Ms. B changes your events, the page reloads to show them. Small local
+models can be slow and make mistakes, so give them a moment and rephrase if
+needed. Use *clear* in the chat panel to reset the conversation.
+
+### 12. Run the tests and the linter (optional)
+
+The tests mock the model, so only PostgreSQL has to be running:
+
+```bash
+python bara/manage.py test agenda
+flake8 bara
+```
+
+### 13. Stop everything
+
+Press `Ctrl+C` in the terminals running `runserver` and `runmodel`, then:
+
+```bash
+docker compose stop db
+```
+
+Your data stays in the Docker volume `pgdata`. To delete the database
+completely, run `docker compose down -v`.
+
+### Troubleshooting
+
+| Problem | Cause and fix |
+|---------|---------------|
+| `ImproperlyConfigured: Set DJANGO_SECRET_KEY (or DJANGO_DEBUG=True ...)` | Your `.env` is missing or has no `DJANGO_DEBUG=True`. Copy `.env.example` (step 3), and run the command from the repository root so the file is found. |
+| `required variable POSTGRES_PASSWORD is missing a value` when starting Docker | `.env` has no `POSTGRES_PASSWORD`. Add the `POSTGRES_*` lines from `.env.example`. |
+| `connection to server at "127.0.0.1", port 5432 failed: Connection refused` | PostgreSQL is not ready yet or not running. Use `docker compose up -d --wait db` and check `docker compose ps` and `docker compose logs db`. |
+| Port 5432 is already in use | Another PostgreSQL is running. Set `POSTGRES_PORT=5433` in `.env` and restart the database container. |
+| `password authentication failed` | The `POSTGRES_*` values in `.env` differ from the ones the database volume was created with. Either fix them, or reset with `docker compose down -v` and start again. |
+| `permission denied to create database` when running the tests | The database user needs the `CREATEDB` privilege. The Docker setup user already has it. |
+| Chat shows "Ms. B's model server is unreachable" | The model server is not running. Start `python bara/manage.py runmodel`, and check that `OPENAI_BASE_URL` points to its port (8001 by default). |
+| Chat shows "took too long to answer" | A CPU-only machine can be slow. Wait and retry, or raise `CHAT_TIMEOUT_SECONDS`. |
+| Chat shows "rejected the request" | The model server did not accept a request field. Check `CHAT_EXTRA_BODY` in `.env`: keep it for a local Qwen3 server and leave it empty for hosted APIs. |
+| `The 'transformers' command was not found` | The virtual environment is not active, or `requirements.txt` was not installed. Activate it and run `pip install -r requirements.txt`. |
+| Cannot log in as a new user | Accounts are created in the admin at `/admin/`. Make sure you log in with the regular user at `/agenda/login/`. |
+
 ## Getting started
 
-Run everything from the repository root.
+A shorter version of the walkthrough above. Run everything from the
+repository root.
 
 1. (Recommended) create and activate a virtual environment, then install the
    pinned dependencies from `requirements.txt`:
