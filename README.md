@@ -1,3 +1,5 @@
+<img width="1344" height="756" alt="image" src="https://github.com/user-attachments/assets/cb8a2386-4fd3-4f8e-af12-72db5a1c9325" />
+
 # BARA.AI
 
 **Behavioral Assistant for Routines and Bookings**
